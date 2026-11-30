@@ -16,8 +16,8 @@ import (
 	"github.com/giantswarm/gitops-commit/commit"
 	"github.com/giantswarm/mcp-oauth/oauthconfig"
 	oauthserver "github.com/giantswarm/mcp-oauth/server"
-	"github.com/giantswarm/mcp-toolkit/metrics"
-	"github.com/giantswarm/mcp-toolkit/tracing"
+	"github.com/giantswarm/mcp-toolkit/telemetry/metrics"
+	"github.com/giantswarm/mcp-toolkit/telemetry/tracing"
 	"github.com/spf13/cobra"
 
 	"github.com/giantswarm/cluster-manager/internal/api"

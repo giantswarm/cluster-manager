@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/giantswarm/mcp-toolkit/brand"
-	"github.com/giantswarm/mcp-toolkit/tooldesc"
+	brandmcpgo "github.com/giantswarm/mcp-toolkit/brand/mcpgo"
+	tooldescmcpgo "github.com/giantswarm/mcp-toolkit/tooldesc/mcpgo"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
@@ -97,7 +97,7 @@ var commitTools = []string{ToolCreateCluster, ToolDeleteCluster, ToolCreateNodeP
 // text.
 func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 	opts := append(tracingOptions(),
-		brand.WithGiantSwarmIcon(),
+		brandmcpgo.WithGiantSwarmIcon(),
 		mcpserver.WithToolCapabilities(false),
 		mcpserver.WithInstructions("Manage the clusters of this Giant Swarm installation and their GPU node pools. list_clusters names every cluster with its organization, release, whether it is the installation's own cluster, whether the GPU operator and the serving layer are present and who provides them, and its GPU pool releases; list_releases names the installation's releases with the ones a new cluster may run; create_cluster composes a workload cluster (the release chart's HelmRelease, its OCIRepository and a values ConfigMap in the organization's namespace), checked against the release chart's schema, and lands it as you or, in mode commit, opens the pull request that adds it to the repository owning the organization; delete_cluster removes a cluster create_cluster created, as you, its GPU pools with it, and refuses the installation's own cluster and one Flux applies from git; list_node_pools shows one cluster's MachinePools with the pool's Kubernetes version and the control plane's side by side; create_node_pool composes a GPU pool's release (gpu-node-pool chart) from the cluster's current release and settings and lands it as you — a second call on the same name is the update, dryRun the drift check; delete_node_pool removes what create_node_pool created, the pool's idle nodes first, and refuses while a node of the pool is busy; enable_model_serving and disable_model_serving switch the serving slice (KServe, the models Gateway) on or off for a cluster through its one <cluster>-agent-platform release, with or without a GPU pool; remove_model_cache removes a cluster's model cache — the claims that outlive every pool and are billed while they exist — after switching the slice to serve without it. Every call runs as you: what you may read is what these tools list, what you may write is what they change."),
 	)
@@ -105,21 +105,21 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 	t := &handlers{svc: svc, version: version}
 
 	s.AddTool(mcp.NewTool(ToolGetInfo,
-		tooldesc.Describe("Report this server's version, write modes (apply, commit), tools, and whether the installation serves the Cluster API.",
+		tooldescmcpgo.Describe("Report this server's version, write modes (apply, commit), tools, and whether the installation serves the Cluster API.",
 			"apply lands objects on the installation as you; commit opens a pull request as you. "+
 				"Without the Cluster API (cluster.x-k8s.io), list_clusters is empty and the tools naming a cluster refuse."),
 		readOnly(),
 	), t.getInfo)
 
 	s.AddTool(mcp.NewTool(ToolListClusters,
-		tooldesc.Describe("List the installation's clusters with their organization, release, GPU operator, model serving, zones and model cache.",
+		tooldescmcpgo.Describe("List the installation's clusters with their organization, release, GPU operator, model serving, zones and model cache.",
 			"Says who provides the GPU operator and serving (chart, cluster-manager, manual) and how ready they are, the zones a pool may be pinned to, "+
 				"and what each model cache claim costs a month. Empty where the installation does not serve the Cluster API."),
 		readOnly(),
 	), t.listClusters)
 
 	s.AddTool(mcp.NewTool(ToolListReleases,
-		tooldesc.Describe("List the installation's Giant Swarm releases, newest first per provider line, and whether create_cluster offers each.",
+		tooldescmcpgo.Describe("List the installation's Giant Swarm releases, newest first per provider line, and whether create_cluster offers each.",
 			"Each with its state (active, deprecated, wip, preview), Kubernetes version, cluster chart and release chart. "+
 				"offered is true for an active release whose release chart is published, on a provider line create_cluster supports; note says why not. "+
 				"Without the Release CRD the list is empty and a note names it."),
@@ -128,7 +128,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 	), t.listReleases)
 
 	s.AddTool(mcp.NewTool(ToolCreateCluster,
-		tooldesc.Describe("Create a workload cluster in an organization from a Giant Swarm release, as you or, in mode commit, as a pull request.",
+		tooldescmcpgo.Describe("Create a workload cluster in an organization from a Giant Swarm release, as you or, in mode commit, as a pull request.",
 			"Composes the release chart's HelmRelease, OCIRepository and <name>-values ConfigMap in org-<organization>, checked against the release chart's schema before any write. "+
 				"The cluster trusts the installation's identity provider, and binds you and the organization's admins as cluster-admin; values with their own global.controlPlane.oidc or bindings win whole. "+
 				"A re-run with the same arguments changes nothing; create_node_pool adds GPU pools."),
@@ -146,7 +146,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 	), t.createCluster)
 
 	s.AddTool(mcp.NewTool(ToolDeleteCluster,
-		tooldesc.Describe("Delete a workload cluster create_cluster created, with its GPU pools and serving, in two calls with the same arguments.",
+		tooldescmcpgo.Describe("Delete a workload cluster create_cluster created, with its GPU pools and serving, in two calls with the same arguments.",
 			"The first call removes its model backend registration, HelmRelease, OCIRepository and values, without waiting for the uninstall; nextStep says when to re-run. "+
 				"Once list_clusters no longer lists it, the second call removes what the uninstall left, then answers notFound.nothingLeft. "+
 				"Refused with the way out for a cluster cluster-manager did not create, the installation's own, and one Flux applies from git. "+
@@ -160,7 +160,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 	), t.deleteCluster)
 
 	s.AddTool(mcp.NewTool(ToolListNodePools,
-		tooldesc.Describe("List one cluster's node pools with their lifecycle, nodes, Kubernetes versions, instance sizes and prices.",
+		tooldescmcpgo.Describe("List one cluster's node pools with their lifecycle, nodes, Kubernetes versions, instance sizes and prices.",
 			"phase is creating, ready, scaling, removing or failed; steps name what holds a pool or node back (a drain, a launch Karpenter refused, and the way around it). "+
 				"The pool's and the control plane's Kubernetes versions are given side by side, without a verdict."),
 		clusterArg(),
@@ -169,7 +169,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 	), t.listNodePools)
 
 	s.AddTool(mcp.NewTool(ToolCreateNodePool,
-		tooldesc.Describe("Create or update a GPU node pool for a cluster, with the GPU operator and the model serving slice it needs.",
+		tooldescmcpgo.Describe("Create or update a GPU node pool for a cluster, with the GPU operator and the model serving slice it needs.",
 			"A second call with the same name is the update; dryRun shows the difference. "+
 				"Composes the gpu-node-pool release from the cluster's current release, the <cluster>-gpu-operator release where none runs, "+
 				"and the cluster's one serving slice (<cluster>-agent-platform), shared by every pool and updated on every call; registers the cluster's kserve backend with model-manager. "+
@@ -192,7 +192,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 	), t.createNodePool)
 
 	s.AddTool(mcp.NewTool(ToolDeleteNodePool,
-		tooldesc.Describe("Delete a GPU node pool create_node_pool created, idle nodes first; with the cluster's last pool, its model serving too.",
+		tooldescmcpgo.Describe("Delete a GPU node pool create_node_pool created, idle nodes first; with the cluster's last pool, its model serving too.",
 			"Refused while a node of the pool is busy unless force, naming each busy node and the models to unload first with model-manager's unload_model, and while a served model waits for a node of this pool. "+
 				"Does not wait for the instances to terminate: list_node_pools shows them. With a pool that is not the last, the backend registration is re-written for the pools left. "+
 				"A re-run once the pool is gone names what it left; forced, removes its NodeClaims."),
@@ -207,7 +207,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 	), t.deleteNodePool)
 
 	s.AddTool(mcp.NewTool(ToolEnableModelServing,
-		tooldesc.Describe("Switch model serving on for a cluster, with or without a GPU pool: its one serving slice, <cluster>-agent-platform.",
+		tooldescmcpgo.Describe("Switch model serving on for a cluster, with or without a GPU pool: its one serving slice, <cluster>-agent-platform.",
 			fmt.Sprintf("The slice (KServe, the llm-d control plane, the models Gateway at models.<domain>) follows the agent-platform chart from the version the installation's platform release runs, at least %s, to the next major; ", compose.MinSliceChartVersion)+
 				"the cluster's kserve backend is registered with model-manager. An existing release is updated in place. "+
 				"Refused where the platform's own release or a hand install provides serving already."),
@@ -223,7 +223,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 	), t.enableModelServing)
 
 	s.AddTool(mcp.NewTool(ToolDisableModelServing,
-		tooldesc.Describe("Switch model serving off for a cluster: remove the serving slice and model backend cluster-manager created.",
+		tooldescmcpgo.Describe("Switch model serving off for a cluster: remove the serving slice and model backend cluster-manager created.",
 			"Refused while models are served on the cluster unless force (the message names them), when the cluster cannot be read as you, and for a slice cluster-manager did not create. "+
 				"The slice goes in order; last the serving namespace is removed, or marked retired, naming what holds it. The model cache claims stay: remove_model_cache removes them."),
 		clusterArg(),
@@ -238,7 +238,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 	), t.disableModelServing)
 
 	s.AddTool(mcp.NewTool(ToolRemoveModelCache,
-		tooldesc.Describe("Remove a cluster's model cache: its hf-cache* storage claims, billed every month they exist, even with no pool left.",
+		tooldescmcpgo.Describe("Remove a cluster's model cache: its hf-cache* storage claims, billed every month they exist, even with no pool left.",
 			"Where cluster-manager's serving slice mounts the cache, it is switched to serve without it first; every predictor then downloads its weights at each start. "+
 				"Refused while a pod mounts a claim to be removed (the refusal names the models to unload with model-manager's unload_model), when the cluster cannot be read as you, and where someone else provides serving."),
 		clusterArg(),
