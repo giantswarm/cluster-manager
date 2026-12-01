@@ -131,6 +131,8 @@ follow mcp-oauth's layout for MCP servers (`oauth.resourceServer`, `oauth.author
 the earlier `oauth.*` keys still work for one more release and the release notes name each one
 that is set.
 
+Upgrading: see [UPGRADE.md](UPGRADE.md) for what each release asks of an operator.
+
 Traces go out over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (the chart's
 `observability.otel.endpoint`); the standard `OTEL_*` variables configure the exporter and the
 sampler. Spans: `POST /mcp`, `mcp.<method>` per JSON-RPC request (`gen_ai.tool.name` on
