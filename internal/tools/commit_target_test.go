@@ -15,6 +15,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8stesting "k8s.io/client-go/testing"
+
+	"github.com/giantswarm/cluster-manager/internal/compose"
 )
 
 // forgedFleet is the repository the Kustomization that forged labels name
@@ -241,6 +243,67 @@ func TestApplyFollowsTheInventory(t *testing.T) {
 				require.NoError(t, err)
 				assert.Contains(t, log.seen(), "helmreleases org-acme/wc1-gpu-a10g")
 			}
+		})
+	}
+}
+
+// withoutCredentials removes the registry credentials from wc1's values: the
+// next create_node_pool composes its pools without the credentials Secret.
+func withoutCredentials(t *testing.T, l *lab) {
+	t.Helper()
+	res := l.installation.Resource(ConfigMapGVR).Namespace("org-acme")
+	cm, err := res.Get(context.Background(), "wc1-userconfig", metav1.GetOptions{})
+	require.NoError(t, err)
+	values := "global:\n  managementCluster: gazelle\n  connectivity:\n    baseDomain: acme.example.io\n    proxy:\n      enabled: false\n"
+	require.NoError(t, unstructured.SetNestedField(cm.Object, values, "data", "values"))
+	_, err = res.Update(context.Background(), cm, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}
+
+// TestApplyUpdateFollowsTheInventory: a re-run of create_node_pool in mode
+// apply, the cluster's registry credentials removed, updates the pool's
+// release live and then removes its credentials Secret — unless the
+// Kustomization its labels name lists the release, or exists and cannot
+// confirm them: the refusal comes before any write, and the Secret the
+// release still references stays.
+func TestApplyUpdateFollowsTheInventory(t *testing.T) {
+	const pool = "org-acme_wc1-gpu-l4_helm.toolkit.fluxcd.io_HelmRelease"
+	for name, tc := range map[string]struct {
+		setup func(*testing.T, *lab)
+		// refused is the refusal; empty: the release is updated live.
+		refused string
+	}{
+		"listed": {
+			setup:   listing("acme-clusters-wc1", pool),
+			refused: "HelmRelease org-acme/wc1-gpu-l4 is in git: Flux Kustomization default/acme-clusters-wc1 applies it, so apply mode never changes it live — use mode commit",
+		},
+		"missing from the inventory": {setup: listing("acme-clusters-wc1")},
+		"no inventory yet": {
+			setup:   withoutInventory("acme-clusters-wc1"),
+			refused: "HelmRelease org-acme/wc1-gpu-l4: cluster-manager cannot confirm whether Flux applies it from git (Kustomization default/acme-clusters-wc1, named by the labels of HelmRelease org-acme/wc1-gpu-l4, has recorded no inventory)",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, _ := commitLab(t, nil)
+			svc := l.service(Config{Installation: "gazelle"})
+			ctx := context.Background()
+			_, err := svc.CreateNodePool(ctx, l4("wc1", "gpu-l4", false))
+			require.NoError(t, err)
+			labelFlux(t, l, HelmReleaseGVR, "org-acme", "wc1-gpu-l4", "acme-clusters-wc1")
+			tc.setup(t, l)
+			withoutCredentials(t, l)
+			writes, deletes := recordWrites(t, l), recordDeletes(t, l)
+
+			_, err = svc.CreateNodePool(ctx, l4("wc1", "gpu-l4", false))
+			if tc.refused != "" {
+				assertRefused(t, err, tc.refused)
+				assert.Empty(t, writes.seen())
+				assert.Empty(t, deletes.seen(), "the release still references the credentials Secret")
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, writes.seen(), "update HelmRelease wc1-gpu-l4")
+			assert.Equal(t, []string{"secrets org-acme/" + compose.ValuesSecretName("wc1", "gpu-l4")}, deletes.seen())
 		})
 	}
 }

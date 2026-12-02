@@ -164,17 +164,8 @@ as files into the repository that owns the cluster and open one pull request as 
   for it is refused), and a `kustomization.yaml` listing them. A parent directory with its own
   `kustomization.yaml` gets the `cluster-manager` entry; without one Flux generates it and includes the
   directory by itself.
-- **Which labels count.** Whoever may write an object may set its `kustomize.toolkit.fluxcd.io/name`
-  and `kustomize.toolkit.fluxcd.io/namespace` labels, so they count only when the Kustomization they
-  name lists the object in its `status.inventory` ([gitops-commit](https://github.com/giantswarm/gitops-commit)'s
-  `target` package). An object whose labels name another Kustomization, one that does not list it or
-  one that applies to another cluster (`spec.kubeConfig`), or that carries the name label only, is not
-  applied from git: mode commit refuses to follow it (use mode apply), and mode apply changes or
-  removes it live. Mode apply does the same for an object whose Kustomization is gone; mode commit
-  then fails, naming the Kustomization it could not read. A Kustomization that exists and cannot
-  confirm the labels refuses both modes, naming why: it has recorded no inventory yet, the object's
-  inventory id is ambiguous, or you may not read it. The tools take no repository, branch or path:
-  the target is always the one the inventory confirms.
+- **Which labels count.** An object's Flux labels count only when the Kustomization they name lists
+  the object in its inventory; [docs/commit-mode.md](docs/commit-mode.md) has the rule and each answer.
 - **As whom.** With chart `github.enabled` and `github.tokenExchange`, the registration stays the
   forwarded ID token and only a commit asks for GitHub: the server fetches the person's App user token
   from muster's RFC 8693 broker for that call (audience `github.tokenExchange.audience`), verifies it with
