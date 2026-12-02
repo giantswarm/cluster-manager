@@ -48,9 +48,6 @@ const (
 	releaseComponentOSTooling = "os-tooling"
 	osReleaseChannel          = "stable"
 
-	// labelKustomizeName marks an object Flux's kustomize-controller owns.
-	labelKustomizeName = "kustomize.toolkit.fluxcd.io/name"
-
 	// fluxFinalizer is helm-controller's finalizer on a HelmRelease: its
 	// uninstall runs before the object goes.
 	fluxFinalizer = "finalizers.fluxcd.io"

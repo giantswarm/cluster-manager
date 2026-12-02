@@ -10,7 +10,7 @@ import (
 	"github.com/giantswarm/gitops-commit/commit"
 	"github.com/giantswarm/gitops-commit/layout"
 	"github.com/giantswarm/gitops-commit/provenance"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	fluxtarget "github.com/giantswarm/gitops-commit/target"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -18,18 +18,7 @@ import (
 	sigsyaml "sigs.k8s.io/yaml"
 )
 
-// The Flux objects commit mode follows from a cluster to the repository that
-// owns it.
-var (
-	KustomizationGVR = schema.GroupVersionResource{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Resource: "kustomizations"}
-	GitRepositoryGVR = schema.GroupVersionResource{Group: "source.toolkit.fluxcd.io", Version: "v1", Resource: "gitrepositories"}
-)
-
 const (
-	// labelKustomizeNamespace is the namespace of the Kustomization named by
-	// labelKustomizeName.
-	labelKustomizeNamespace = "kustomize.toolkit.fluxcd.io/namespace"
-
 	// CommitDirectory is the directory cluster-manager writes a cluster's
 	// releases to, under the directory its Kustomization builds from. It
 	// carries its own kustomization.yaml listing every file in it, so Flux
@@ -146,10 +135,16 @@ func (l commitLocation) target() *CommitTarget {
 // errNotFromGit is a cluster no Flux Kustomization owns.
 var errNotFromGit = errors.New("not reconciled from git")
 
+// errUnconfirmed is a cluster whose Flux labels name a Kustomization that
+// exists and cannot confirm them.
+var errUnconfirmed = errors.New("the repository that owns it cannot be confirmed")
+
 // commitLocationOf follows the cluster to the repository that owns it: the
-// Flux Kustomization labels on the cluster's HelmRelease or App (named like
-// the cluster), else on the Cluster itself, then the Kustomization's
-// GitRepository and path. Read as the caller.
+// Flux Kustomization that lists the cluster's HelmRelease or App (named like
+// the cluster), else the Cluster itself, in its inventory, then the
+// Kustomization's GitRepository and path (gitops-commit's Flux resolver). The
+// labels alone do not count: an object the Kustomization they name does not
+// list is not reconciled from git. Read as the caller.
 func commitLocationOf(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured) (commitLocation, error) {
 	ns, name := c.GetNamespace(), c.GetName()
 	owner := c
@@ -159,48 +154,33 @@ func commitLocationOf(ctx context.Context, dyn dynamic.Interface, c *unstructure
 			break
 		}
 	}
-	ksName := owner.GetLabels()[labelKustomizeName]
-	if ksName == "" {
-		return commitLocation{}, fmt.Errorf("%w: no Flux Kustomization owns cluster %s/%s (no %s label on its %s)", errNotFromGit, ns, name, labelKustomizeName, owner.GetKind())
+	flux, err := fluxOwnerOf(ctx, dyn, owner)
+	switch {
+	case err != nil:
+		return commitLocation{}, fmt.Errorf("find the repository that owns cluster %s/%s: %w", ns, name, err)
+	case flux.gone != nil:
+		labels := owner.GetLabels()
+		return commitLocation{}, fmt.Errorf("get Kustomization %s/%s owning cluster %s: %w", labels[labelKustomizeNamespace], labels[labelKustomizeName], name, flux.gone)
+	case flux.notApplied != nil:
+		return commitLocation{}, fmt.Errorf("%w: no Flux Kustomization owns cluster %s/%s (%s)", errNotFromGit, ns, name, fluxReason(flux.notApplied, fluxtarget.ErrNotApplied))
+	case flux.unconfirmed != "":
+		return commitLocation{}, fmt.Errorf("cluster %s/%s: %w (%s)", ns, name, errUnconfirmed, flux.unconfirmed)
+	case flux.sourceErr != nil:
+		return commitLocation{}, fmt.Errorf("cluster %s: %w", name, flux.sourceErr)
 	}
-	ksNamespace := owner.GetLabels()[labelKustomizeNamespace]
-	ks, err := dyn.Resource(KustomizationGVR).Namespace(ksNamespace).Get(ctx, ksName, metav1.GetOptions{})
-	if err != nil {
-		return commitLocation{}, fmt.Errorf("get Kustomization %s/%s owning cluster %s: %w", ksNamespace, ksName, name, err)
-	}
-	src := provenance.SourceRef{
-		Kind:      nestedString(ks, "spec", "sourceRef", "kind"),
-		Name:      nestedString(ks, "spec", "sourceRef", "name"),
-		Namespace: nestedString(ks, "spec", "sourceRef", "namespace"),
-	}
-	flux := provenance.Flux{Kustomizations: []provenance.Kustomization{{Name: ksName, Namespace: ksNamespace, SourceRef: src, Path: nestedString(ks, "spec", "path")}}}
-	if src.Kind == provenance.KindGitRepository {
-		srcNamespace := src.Namespace
-		if srcNamespace == "" {
-			srcNamespace = ksNamespace
-		}
-		repo, err := dyn.Resource(GitRepositoryGVR).Namespace(srcNamespace).Get(ctx, src.Name, metav1.GetOptions{})
-		if err != nil && !apierrors.IsNotFound(err) {
-			return commitLocation{}, fmt.Errorf("get GitRepository %s/%s: %w", srcNamespace, src.Name, err)
-		}
-		if err == nil {
-			flux.GitRepositories = []provenance.GitRepository{{Name: src.Name, Namespace: srcNamespace, URL: nestedString(repo, "spec", "url"), Branch: nestedString(repo, "spec", "ref", "branch")}}
-		}
-	}
-	loc, err := flux.Resolve(ksNamespace, ksName)
-	if err != nil {
-		return commitLocation{}, fmt.Errorf("cluster %s: %w", name, err)
-	}
-	prune, _, _ := unstructured.NestedBool(ks.Object, "spec", "prune")
-	return commitLocation{Location: loc, kustomization: ksNamespace + "/" + ksName, prune: prune}, nil
+	return commitLocation{Location: flux.target.Location, kustomization: flux.kustomization, prune: flux.target.Kustomization.Prune}, nil
 }
 
 // commitLocationFor is commitLocationOf for a write in commit mode: a
-// cluster that is not reconciled from git is a refusal with the way out.
+// cluster that is not reconciled from git, or whose Kustomization cannot
+// confirm it, is a refusal with the way out.
 func commitLocationFor(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured) (commitLocation, error) {
 	loc, err := commitLocationOf(ctx, dyn, c)
-	if errors.Is(err, errNotFromGit) {
+	switch {
+	case errors.Is(err, errNotFromGit):
 		return loc, &ErrRefused{Reason: err.Error() + ": commit mode writes into the repository that owns the cluster, and this one has none — use mode apply"}
+	case errors.Is(err, errUnconfirmed):
+		return loc, &ErrRefused{Reason: err.Error() + ": commit mode writes into the repository that owns the cluster — call again once Flux has applied that Kustomization and you may read it"}
 	}
 	return loc, err
 }

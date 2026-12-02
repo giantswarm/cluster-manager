@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/giantswarm/gitops-commit/layout"
 	"github.com/giantswarm/gitops-commit/provenance"
+	fluxtarget "github.com/giantswarm/gitops-commit/target"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -58,9 +60,12 @@ func (s *Service) commitCreateCluster(ctx context.Context, dyn dynamic.Interface
 }
 
 // clusterPlace follows the Organization to the repository that owns it: the
-// Flux Kustomization labels on the Organization CR, then that
-// Kustomization's GitRepository. Read as the caller. An Organization no
-// Kustomization reconciles is a refusal with the way out.
+// Flux Kustomization that lists the Organization CR in its inventory, then
+// that Kustomization's GitRepository (gitops-commit's Flux resolver). The
+// labels alone do not count: an Organization the Kustomization they name does
+// not list is not reconciled from git. Read as the caller. An Organization no
+// Kustomization reconciles, or whose Kustomization cannot confirm it, is a
+// refusal with the way out.
 func clusterPlace(ctx context.Context, dyn dynamic.Interface, installation, organization, name string) (layout.Cluster, error) {
 	org, err := dyn.Resource(OrganizationGVR).Get(ctx, organization, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -70,36 +75,36 @@ func clusterPlace(ctx context.Context, dyn dynamic.Interface, installation, orga
 		return layout.Cluster{}, fmt.Errorf("get Organization %s: %w", organization, err)
 	}
 	ksName, ksNamespace := org.GetLabels()[labelKustomizeName], org.GetLabels()[labelKustomizeNamespace]
-	var flux provenance.Flux
-	if ksName != "" {
-		ks, err := dyn.Resource(KustomizationGVR).Namespace(ksNamespace).Get(ctx, ksName, metav1.GetOptions{})
-		if err != nil {
-			return layout.Cluster{}, fmt.Errorf("get Kustomization %s/%s owning organization %s: %w", ksNamespace, ksName, organization, err)
-		}
-		if err := flux.Add(ks.Object); err != nil {
-			return layout.Cluster{}, err
-		}
-		if src := flux.Kustomizations[0].SourceRef; src.Kind == provenance.KindGitRepository {
-			srcNamespace := src.Namespace
-			if srcNamespace == "" {
-				srcNamespace = ksNamespace
-			}
-			repo, err := dyn.Resource(GitRepositoryGVR).Namespace(srcNamespace).Get(ctx, src.Name, metav1.GetOptions{})
-			if err != nil && !apierrors.IsNotFound(err) {
-				return layout.Cluster{}, fmt.Errorf("get GitRepository %s/%s: %w", srcNamespace, src.Name, err)
-			}
-			if err == nil {
-				if err := flux.Add(repo.Object); err != nil {
-					return layout.Cluster{}, err
-				}
-			}
-		}
+	flux, err := fluxOwnerOf(ctx, dyn, org)
+	switch {
+	case err != nil:
+		return layout.Cluster{}, fmt.Errorf("find the repository that owns organization %s: %w", organization, err)
+	case flux.gone != nil:
+		return layout.Cluster{}, fmt.Errorf("get Kustomization %s/%s owning organization %s: %w", ksNamespace, ksName, organization, flux.gone)
+	case flux.notApplied != nil && ksName == "" && ksNamespace == "":
+		return layout.Cluster{}, clusterLayoutError(fmt.Errorf("organization %s: %w", organization, layout.ErrNotReconciled))
+	case flux.notApplied != nil:
+		return layout.Cluster{}, clusterLayoutError(fmt.Errorf("organization %s: %w (%s)", organization, layout.ErrNotReconciled, fluxReason(flux.notApplied, fluxtarget.ErrNotApplied)))
+	case flux.unconfirmed != "":
+		return layout.Cluster{}, &ErrRefused{Reason: fmt.Sprintf("organization %s: the repository that owns it cannot be confirmed (%s): commit mode writes into that repository — call again once Flux has applied that Kustomization and you may read it", organization, flux.unconfirmed)}
+	case flux.sourceErr != nil:
+		return layout.Cluster{}, clusterLayoutError(fmt.Errorf("organization %s: %w", organization, flux.sourceErr))
 	}
-	place, err := layout.NewCluster(flux, ksNamespace, ksName, installation, organization, name)
+	place, err := layout.NewCluster(targetFlux(flux.target), flux.target.Kustomization.Namespace, flux.target.Kustomization.Name, installation, organization, name)
 	if err != nil {
 		return layout.Cluster{}, clusterLayoutError(err)
 	}
 	return place, nil
+}
+
+// targetFlux is the Flux objects layout.NewCluster takes for t, the
+// resolver's target of the Organization: the Kustomization and a
+// GitRepository on t's repository and branch, which resolve to t's location
+// again. layout.NewCluster then checks the names and places the cluster.
+func targetFlux(t fluxtarget.Target) provenance.Flux {
+	k := t.Kustomization
+	repo := provenance.GitRepository{Name: k.SourceRef.Name, Namespace: cmp.Or(k.SourceRef.Namespace, k.Namespace), URL: "https://github.com/" + t.Repository.String(), Branch: t.Branch}
+	return provenance.Flux{Kustomizations: []provenance.Kustomization{k}, GitRepositories: []provenance.GitRepository{repo}}
 }
 
 // clusterLayoutError answers the layout's refusals with the way out.
