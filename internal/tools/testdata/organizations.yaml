@@ -1,6 +1,7 @@
 # The Organizations a new cluster's commit mode follows: acme reconciled
 # from the fleet repository by the installation's Kustomization (a
-# gitops-template root that does not prune), plain applied by hand.
+# gitops-template root that does not prune, which lists acme in its
+# inventory), plain applied by hand.
 apiVersion: security.giantswarm.io/v1alpha1
 kind: Organization
 metadata:
@@ -36,6 +37,11 @@ spec:
   sourceRef:
     kind: GitRepository
     name: workload-clusters-fleet
+status:
+  inventory:
+    entries:
+    - id: _acme_security.giantswarm.io_Organization
+      v: v1alpha1
 ---
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository

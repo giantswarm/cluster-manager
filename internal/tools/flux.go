@@ -1,0 +1,135 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/giantswarm/gitops-commit/provenance"
+	fluxtarget "github.com/giantswarm/gitops-commit/target"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+)
+
+// KustomizationGVR is the Flux Kustomization: commit mode follows an
+// object's to the repository that owns it, and delete_cluster deletes a
+// cluster's own once its removal was merged.
+var KustomizationGVR = fluxtarget.KustomizationGVR
+
+// The labels kustomize-controller sets on every object a Kustomization
+// applies. They alone are no proof: whoever may write an object may set them.
+const (
+	labelKustomizeName      = fluxtarget.LabelKustomizeName
+	labelKustomizeNamespace = fluxtarget.LabelKustomizeNamespace
+)
+
+// fluxOwner is gitops-commit's Flux resolver's answer for one live object,
+// read as the caller: the Kustomization whose inventory lists the object and
+// where its file lives, or why its Kustomization labels do not count.
+type fluxOwner struct {
+	// kustomization is the Kustomization (namespace/name) whose inventory
+	// lists the object: Flux applies it from git. "" when none does.
+	kustomization string
+	// target is where the object's file lives: set with kustomization, unless
+	// sourceErr says why the Kustomization's source gives none.
+	target fluxtarget.Target
+	// sourceErr is why a listed object has no target: the Kustomization's
+	// source is no GitHub branch, or the caller may not read its
+	// GitRepository.
+	sourceErr error
+	// notApplied is why the labels do not count: there are none, the
+	// Kustomization they name does not list the object (forged labels, or its
+	// file removed from git while the Kustomization does not prune), or it
+	// applies to another cluster.
+	notApplied error
+	// gone is the read that found the Kustomization the labels name gone.
+	gone error
+	// unconfirmed is why a Kustomization that exists cannot confirm the
+	// labels: it has recorded no inventory yet, the object's inventory id is
+	// ambiguous, or the caller may not read it.
+	unconfirmed string
+}
+
+// fluxOwnerOf asks gitops-commit's Flux resolver, reading with dyn as the
+// caller, whether a Flux Kustomization applies obj from git: the
+// Kustomization its labels name must list obj in its inventory. An error is a
+// read that failed.
+func fluxOwnerOf(ctx context.Context, dyn dynamic.Interface, obj *unstructured.Unstructured) (fluxOwner, error) {
+	t, err := fluxtarget.NewFlux(dyn).ForObject(ctx, obj)
+	labels := obj.GetLabels()
+	namespace, name := labels[labelKustomizeNamespace], labels[labelKustomizeName]
+	switch {
+	case err == nil:
+		return fluxOwner{kustomization: t.Kustomization.Namespace + "/" + t.Kustomization.Name, target: t}, nil
+	case errors.Is(err, fluxtarget.ErrUnconfirmed):
+		// The resolver says the same of a Kustomization that is gone, which
+		// applies obj no more: the read tells the two apart.
+		_, getErr := dyn.Resource(KustomizationGVR).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+		switch {
+		case apierrors.IsNotFound(getErr):
+			return fluxOwner{gone: getErr}, nil
+		case getErr != nil:
+			return fluxOwner{}, fmt.Errorf("get Kustomization %s/%s: %w", namespace, name, getErr)
+		}
+		return fluxOwner{unconfirmed: fluxReason(err, fluxtarget.ErrUnconfirmed)}, nil
+	case errors.Is(err, fluxtarget.ErrNotApplied):
+		return fluxOwner{notApplied: err}, nil
+	case sourceError(err), refusedRead(err, fluxtarget.GitRepositoryGVR):
+		// The resolver reads the source only once the inventory listed obj.
+		return fluxOwner{kustomization: namespace + "/" + name, sourceErr: err}, nil
+	case refusedRead(err, KustomizationGVR):
+		return fluxOwner{unconfirmed: fmt.Sprintf("you may not read Kustomization %s/%s, which its labels name", namespace, name)}, nil
+	}
+	return fluxOwner{}, err
+}
+
+// fluxReason is the resolver's err without the sentinel's own words.
+func fluxReason(err, sentinel error) string {
+	return strings.TrimPrefix(err.Error(), sentinel.Error()+": ")
+}
+
+// sourceErrors are provenance's answers for a Kustomization whose source
+// gives no commit target: its GitRepository is gone, it is not a
+// GitRepository, it follows no branch, it is not on GitHub, or the path
+// leaves the repository.
+var sourceErrors = []error{provenance.ErrNotFound, provenance.ErrNotGit, provenance.ErrNoBranch, provenance.ErrNotGitHub, provenance.ErrInvalidPath, provenance.ErrUnknownObject}
+
+// sourceError reports whether err is provenance's answer that a
+// Kustomization's source gives no commit target.
+func sourceError(err error) bool {
+	return slices.ContainsFunc(sourceErrors, func(sentinel error) bool { return errors.Is(err, sentinel) })
+}
+
+// refusedRead reports whether err is the API server refusing the caller's
+// read of a gvr object.
+func refusedRead(err error, gvr schema.GroupVersionResource) bool {
+	var status apierrors.APIStatus
+	if !apierrors.IsForbidden(err) || !errors.As(err, &status) {
+		return false
+	}
+	details := status.Status().Details
+	return details != nil && details.Group == gvr.Group && details.Kind == gvr.Resource
+}
+
+// inGit names the Kustomization whose inventory lists obj, "" when none does:
+// an object Flux applies from git is changed or removed in git, never live.
+// The labels alone do not count: an object whose Kustomization does not list
+// it — forged labels, or its file removed from git on a Kustomization that
+// does not prune — is the live remainder a write in apply mode changes or
+// removes, and so is one whose Kustomization is gone. A Kustomization that
+// exists and cannot confirm the labels refuses the live write, naming why.
+func inGit(ctx context.Context, dyn dynamic.Interface, obj *unstructured.Unstructured) (string, error) {
+	owner, err := fluxOwnerOf(ctx, dyn, obj)
+	if err != nil {
+		return "", err
+	}
+	if owner.unconfirmed != "" {
+		return "", &ErrRefused{Reason: fmt.Sprintf("%s %s/%s: cluster-manager cannot confirm whether Flux applies it from git (%s), and does not change it live while Flux could undo the change — call again once Flux has applied that Kustomization and you may read it", obj.GetKind(), obj.GetNamespace(), obj.GetName(), owner.unconfirmed)}
+	}
+	return owner.kustomization, nil
+}

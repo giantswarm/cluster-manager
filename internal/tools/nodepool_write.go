@@ -48,9 +48,6 @@ const (
 	releaseComponentOSTooling = "os-tooling"
 	osReleaseChannel          = "stable"
 
-	// labelKustomizeName marks an object Flux's kustomize-controller owns.
-	labelKustomizeName = "kustomize.toolkit.fluxcd.io/name"
-
 	// fluxFinalizer is helm-controller's finalizer on a HelmRelease: its
 	// uninstall runs before the object goes.
 	fluxFinalizer = "finalizers.fluxcd.io"
@@ -519,12 +516,13 @@ func (s *Service) CreateNodePool(ctx context.Context, in CreateNodePoolInput) (*
 		return out, nil
 	}
 	// A pool that used to carry credentials and no longer does: the stale
-	// Secret goes.
+	// Secret goes once the release no longer references it. Its delete is
+	// planned here, a Secret someone else owns refused before any write, and
+	// made after the release's update.
+	var stale []deletePlan
 	if len(facts.RegistryCredentials) == 0 {
-		if act, err := deleteIfOwned(ctx, dyn, compose.SecretGVR, c.GetNamespace(), compose.ValuesSecretName(c.GetName(), in.Pool.Name), in.DryRun); err != nil {
+		if stale, err = planDeletes(ctx, dyn, []objectRef{{compose.SecretGVR, c.GetNamespace(), compose.ValuesSecretName(c.GetName(), in.Pool.Name)}}); err != nil {
 			return nil, err
-		} else if act != nil {
-			out.Objects = append(out.Objects, *act)
 		}
 	}
 	objs = append(objs, sliceObjs...)
@@ -532,6 +530,13 @@ func (s *Service) CreateNodePool(ctx context.Context, in CreateNodePoolInput) (*
 	objs = append(objs, operatorObjs...)
 	if err := applyAll(ctx, dyn, objs, in.DryRun, out, s.budget(ctx, start, target.warmup)); err != nil {
 		return nil, err
+	}
+	// A release update the budget left pending still references the Secret:
+	// the re-run removes it.
+	if !out.Partial {
+		if err := deletePlanned(ctx, stale, in.DryRun, out); err != nil {
+			return nil, err
+		}
 	}
 	if err := retireSharedBackends(ctx, dyn, c.GetName(), backends, in.DryRun, out); err != nil {
 		return nil, err
@@ -1736,6 +1741,23 @@ func deleteIfOwned(ctx context.Context, dyn dynamic.Interface, gvr schema.GroupV
 		return nil, fmt.Errorf("delete %s %s/%s: %w", obj.GetKind(), ns, name, err)
 	}
 	return act, nil
+}
+
+// deletePlanned deletes the objects planDeletes planned, or on a dry run
+// says it would; one gone meanwhile is fine.
+func deletePlanned(ctx context.Context, plans []deletePlan, dryRun bool, out *WriteResult) error {
+	for _, p := range plans {
+		act := p.act
+		act.Action = "would-delete"
+		if !dryRun {
+			if err := p.res.Delete(ctx, act.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+				return fmt.Errorf("delete %s %s/%s: %w", act.Kind, act.Namespace, act.Name, err)
+			}
+			act.Action = "delete"
+		}
+		out.Objects = append(out.Objects, act)
+	}
+	return nil
 }
 
 // ownerDescription says who owns an object that is not cluster-manager's.

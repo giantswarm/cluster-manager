@@ -1,5 +1,6 @@
 # The fleet's Flux objects commit mode follows from wc1's HelmRelease (the
-# labels are set by the tests) to the repository that owns it.
+# labels are set by the tests) to the repository that owns it: the
+# Kustomization lists the release in its inventory, so its labels count.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -14,7 +15,9 @@ spec:
     name: workload-clusters-fleet
 status:
   inventory:
-    entries: []
+    entries:
+    - id: org-acme_wc1_helm.toolkit.fluxcd.io_HelmRelease
+      v: v2
 ---
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
