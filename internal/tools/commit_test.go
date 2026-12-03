@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
@@ -29,14 +28,7 @@ func commitLab(t *testing.T, base map[string][]byte) (*lab, *commit.Fake) {
 	t.Helper()
 	l := newLab(t, "installation.yaml")
 	l.add(t, l.installation, "commit.yaml")
-	res := l.installation.Resource(HelmReleaseGVR).Namespace("org-acme")
-	hr, err := res.Get(context.Background(), "wc1", metav1.GetOptions{})
-	require.NoError(t, err)
-	labels := hr.GetLabels()
-	labels[labelKustomizeName], labels[labelKustomizeNamespace] = "acme-clusters-wc1", "default"
-	hr.SetLabels(labels)
-	_, err = res.Update(context.Background(), hr, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	labelFlux(t, l, HelmReleaseGVR, "org-acme", "wc1", "acme-clusters-wc1")
 	fake := commit.NewFake()
 	fake.AddBranch(fleet, "main", base)
 	return l, fake
@@ -330,44 +322,6 @@ func TestDeleteNodePoolCommit(t *testing.T) {
 	l2.target(t, wc1APIServer, "wc1-nodeclaims.yaml", servingAPIs...)
 	_, err = l2.service(Config{Installation: "gazelle"}, withFake(fake2)).DeleteNodePool(ctx, DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeCommit})
 	assertRefused(t, err, "node pool gpu-a10g is not in acme/workload-clusters-fleet (no "+commitDir+"/wc1-gpu-a10g.yaml on main): it was landed in mode apply — remove it with mode apply")
-}
-
-// TestApplyRefusesWhatFluxAppliesFromGit: once the Kustomization's
-// inventory lists the pool release, apply mode neither changes nor deletes
-// it live — Flux would undo it.
-func TestApplyRefusesWhatFluxAppliesFromGit(t *testing.T) {
-	l, _ := commitLab(t, nil)
-	l.target(t, wc1APIServer, "wc1-nodeclaims.yaml", servingAPIs...)
-	ctx := context.Background()
-	res := l.installation.Resource(HelmReleaseGVR).Namespace("org-acme")
-	hr, err := res.Get(ctx, "wc1-gpu-a10g", metav1.GetOptions{})
-	require.NoError(t, err)
-	labels := hr.GetLabels()
-	labels[labelKustomizeName], labels[labelKustomizeNamespace] = "acme-clusters-wc1", "default"
-	hr.SetLabels(labels)
-	_, err = res.Update(ctx, hr, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	svc := l.service(Config{Installation: "gazelle"})
-
-	_, err = svc.DeleteNodePool(ctx, DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply})
-	require.NoError(t, err, "not in the inventory: the live remainder of a removal from git")
-
-	l, _ = commitLab(t, nil)
-	l.target(t, wc1APIServer, "wc1-nodeclaims.yaml", servingAPIs...)
-	res = l.installation.Resource(HelmReleaseGVR).Namespace("org-acme")
-	hr, err = res.Get(ctx, "wc1-gpu-a10g", metav1.GetOptions{})
-	require.NoError(t, err)
-	hr.SetLabels(labels)
-	_, err = res.Update(ctx, hr, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	ksRes := l.installation.Resource(KustomizationGVR).Namespace("default")
-	ks, err := ksRes.Get(ctx, "acme-clusters-wc1", metav1.GetOptions{})
-	require.NoError(t, err)
-	require.NoError(t, unstructured.SetNestedSlice(ks.Object, []any{map[string]any{"id": "org-acme_wc1-gpu-a10g_helm.toolkit.fluxcd.io_HelmRelease", "v": "v2"}}, "status", "inventory", "entries"))
-	_, err = ksRes.Update(ctx, ks, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	_, err = l.service(Config{Installation: "gazelle"}).DeleteNodePool(ctx, DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply})
-	assertRefused(t, err, "HelmRelease org-acme/wc1-gpu-a10g is in git: Flux Kustomization default/acme-clusters-wc1 applies it, so a live delete would be undone — remove the pool with mode commit, and after the merge, where the Kustomization does not prune, with mode apply")
 }
 
 // TestCommitTargetInListClusters: list_clusters names wc1's commit target

@@ -6,8 +6,6 @@ import (
 	"strings"
 	"time"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
 
@@ -220,42 +218,4 @@ func dedupe(list []string) []string {
 		}
 	}
 	return out
-}
-
-// inGit names the Kustomization whose inventory still lists obj, "" when
-// none does: an object Flux applies from git is changed or removed in git,
-// never live. An object whose Kustomization no longer lists it — removed
-// from git on a Kustomization that does not prune — is the live remainder a
-// write in apply mode removes.
-func inGit(ctx context.Context, dyn dynamic.Interface, obj *unstructured.Unstructured) (string, error) {
-	labels := obj.GetLabels()
-	name, ns := labels[labelKustomizeName], labels[labelKustomizeNamespace]
-	if name == "" {
-		return "", nil
-	}
-	ks, err := dyn.Resource(KustomizationGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("get Kustomization %s/%s: %w", ns, name, err)
-	}
-	gv, _ := parseGroupVersion(obj.GetAPIVersion())
-	id := strings.Join([]string{obj.GetNamespace(), obj.GetName(), gv, obj.GetKind()}, "_")
-	entries, _, _ := unstructured.NestedSlice(ks.Object, "status", "inventory", "entries")
-	for _, e := range entries {
-		if m, ok := e.(map[string]any); ok && m["id"] == id {
-			return ns + "/" + name, nil
-		}
-	}
-	return "", nil
-}
-
-// parseGroupVersion is the API group of an apiVersion ("" for the core group).
-func parseGroupVersion(apiVersion string) (string, string) {
-	group, version, ok := strings.Cut(apiVersion, "/")
-	if !ok {
-		return "", apiVersion
-	}
-	return group, version
 }
