@@ -1474,3 +1474,19 @@ func TestCreateNodePoolPrefetchesTheRunningPrepull(t *testing.T) {
 	assert.Empty(t, out.PrefetchImages)
 	assert.Equal(t, "2 pre-pull DaemonSets on wc2 (model-serving/agent-platform-connectivity-model-serving-prepull, model-serving/other-prepull): which one serves the pool is not known, the pool's nodes fetch no image", out.PrefetchNote)
 }
+
+func TestRedactedHidesEverySecretValue(t *testing.T) {
+	secret := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1",
+		"kind":       "Secret",
+		"metadata":   map[string]any{"name": "credentials", "namespace": "org-acme"},
+		"data":       map[string]any{"ca.crt": "Y2E="},
+		"stringData": map[string]any{"config": "server: https://example.com"},
+	}}
+
+	got := redacted(secret)
+
+	require.Equal(t, map[string]any{"ca.crt": "<redacted>"}, got["data"])
+	require.Equal(t, map[string]any{"config": "<redacted>"}, got["stringData"])
+	require.Equal(t, "Y2E=", secret.Object["data"].(map[string]any)["ca.crt"], "the input is left as it is")
+}
