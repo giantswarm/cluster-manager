@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/giantswarm/gitops-commit/commit"
+	"github.com/giantswarm/gitops-commit/forge/github"
 	"github.com/giantswarm/mcp-oauth/oauthconfig"
 	oauthserver "github.com/giantswarm/mcp-oauth/server"
 	"github.com/giantswarm/mcp-toolkit/telemetry/metrics"
@@ -228,9 +228,9 @@ func runServe(ctx context.Context, o *serveOptions) error {
 		}
 		opts = append(opts, tools.WithGitHub(func(token string) (tools.GitHubRemote, error) {
 			if apiURL == server.DefaultGitHubAPIURL {
-				return commit.NewGitHub(token)
+				return github.New(token)
 			}
-			return commit.NewGitHub(token, commit.WithBaseURL(apiURL))
+			return github.New(token, github.WithBaseURL(apiURL))
 		}), tools.WithGitHubUser(user))
 	}
 	svc := tools.New(clientsFor, targetsFor, toolsCfg, opts...)

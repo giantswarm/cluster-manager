@@ -5,9 +5,9 @@ go 1.26.0
 toolchain go1.27.4
 
 require (
-	filippo.io/age v1.3.2
+	filippo.io/age v1.4.0
 	github.com/Masterminds/semver/v3 v3.5.0
-	github.com/giantswarm/gitops-commit v0.13.0
+	github.com/giantswarm/gitops-commit v0.15.2
 	github.com/giantswarm/mcp-oauth v1.26.3
 	github.com/giantswarm/mcp-toolkit v0.17.1
 	github.com/giantswarm/mcp-toolkit/k8s v0.2.0
