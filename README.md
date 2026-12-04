@@ -161,12 +161,11 @@ as files into the repository that owns the cluster and open one pull request as 
   `<path>/cluster-manager/`: one file per release (`<release>.yaml`, the OCIRepository and the
   HelmRelease), the pool's registry credentials in `<release>-values-secret.enc.yaml` encrypted for the
   age recipients the repository's `.sops.yaml` names for the path (a repository without age recipients
-  for it is refused), and a `kustomization.yaml` listing them. A parent directory with its own
-  kustomization file (`kustomization.yaml`, `kustomization.yml` or `Kustomization`) gets the
+  for it is refused), and a kustomization file listing them. A kustomization file is
+  `kustomization.yaml`, `kustomization.yml` or `Kustomization`: an existing one is edited, and a new
+  one is `kustomization.yaml`. A parent directory with its own kustomization file gets the
   `cluster-manager` entry unless its `resources` or its `bases` lists the directory already; without
-  one Flux generates it and includes the directory by itself. A directory with two kustomization files
-  is refused: keep one there. A file the change adds that the base got after the plan is refused before
-  anything is written: call again.
+  one Flux generates it and includes the directory by itself.
 - **Which labels count.** An object's Flux labels count only when the Kustomization they name lists
   the object in its inventory; [docs/commit-mode.md](docs/commit-mode.md) has the rule and each answer.
 - **As whom.** With chart `github.enabled` and `github.tokenExchange`, the registration stays the
@@ -187,14 +186,19 @@ as files into the repository that owns the cluster and open one pull request as 
   without) and opens nothing; a re-run whose files the base already carries opens nothing. The kserve
   backend registration is model-manager's runtime state on the installation, not a file of the cluster's
   repository: it is written live, as in apply.
+- **Conflicts with the repository.** Every tool in mode `commit` refuses a directory it writes to
+  that has two kustomization files, which Kustomize refuses to build: keep one there. A file the
+  change adds that the base got after the plan is refused before anything is written to the
+  repository: call again. A live write of the same call (the kserve backend registration) is done by
+  then, and the next call does it again.
 - **A new cluster.** `create_cluster` with `mode: commit` follows the cluster's `Organization` CR to
   the Flux Kustomization that lists it in its inventory and that Kustomization's GitRepository and
   `spec.path` (a gitops-template root). The files go to `organizations/<org>/workload-clusters/`. `<name>/` holds the
-  objects apply would create, one file each, and its own `kustomization.yaml`. `<name>.yaml` is the
+  objects apply would create, one file each, and its own kustomization file. `<name>.yaml` is the
   cluster's Flux Kustomization `<installation>-clusters-<name>`, which builds `<name>/` with the
   organization Kustomization's source, service account, interval, timeout and decryption, and prunes.
-  The entry for `<name>.yaml` goes into `workload-clusters/kustomization.yaml`, which is created when
-  absent. An Organization that no Kustomization reconciles is refused, and so is a root without
+  The entry for `<name>.yaml` goes into the kustomization file of `workload-clusters/`, and a
+  `kustomization.yaml` is created there when it has none. An Organization that no Kustomization reconciles is refused, and so is a root without
   `organizations/<org>/`. The cluster's node pools then go in mode commit to
   `<name>/cluster-manager/`, as for any cluster.
 - **A cluster's removal.** `delete_cluster` with `mode: commit` removes `<name>/`, `<name>.yaml` and

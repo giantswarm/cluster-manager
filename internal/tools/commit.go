@@ -225,9 +225,10 @@ func (s *Service) gitHubFor(ctx context.Context) (GitHubRemote, *GitHubUserAcces
 
 // commitError answers a token GitHub refused with the consent to renew, and
 // the repository's conflicts with the way out: a file the change adds that
-// the base got meanwhile (nothing is written: a new call plans against the
-// new base), and a directory with two kustomization files, of which
-// Kustomize reads only one.
+// the base got meanwhile (nothing is written to the repository, and a new
+// call plans against the new base; a live write of the call is done by
+// then), and a directory with two kustomization files, which Kustomize
+// refuses to build.
 func commitError(err error) error {
 	var auth *gitforge.AuthError
 	switch {
