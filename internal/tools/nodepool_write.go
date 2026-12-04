@@ -1938,18 +1938,23 @@ func parseVersion(v string) ([3]int, error) {
 	return out, nil
 }
 
-// redacted is the manifest as the tool returns it: a Secret's data replaced
-// by the keys it carries.
+// redacted is the manifest as the tool returns it: a Secret's values, in
+// data and stringData, replaced by the keys they carry.
 func redacted(obj *unstructured.Unstructured) map[string]any {
 	if obj.GetKind() != "Secret" {
 		return obj.Object
 	}
 	cp := obj.DeepCopy()
-	data, _, _ := unstructured.NestedMap(cp.Object, "stringData")
-	keys := map[string]any{}
-	for k := range data {
-		keys[k] = "<redacted>"
+	for _, field := range []string{"data", "stringData"} {
+		values, found, _ := unstructured.NestedMap(cp.Object, field)
+		if !found {
+			continue
+		}
+		keys := make(map[string]any, len(values))
+		for k := range values {
+			keys[k] = "<redacted>"
+		}
+		cp.Object[field] = keys
 	}
-	cp.Object["stringData"] = keys
 	return cp.Object
 }
