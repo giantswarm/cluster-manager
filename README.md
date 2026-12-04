@@ -162,8 +162,11 @@ as files into the repository that owns the cluster and open one pull request as 
   HelmRelease), the pool's registry credentials in `<release>-values-secret.enc.yaml` encrypted for the
   age recipients the repository's `.sops.yaml` names for the path (a repository without age recipients
   for it is refused), and a `kustomization.yaml` listing them. A parent directory with its own
-  `kustomization.yaml` gets the `cluster-manager` entry; without one Flux generates it and includes the
-  directory by itself.
+  kustomization file (`kustomization.yaml`, `kustomization.yml` or `Kustomization`) gets the
+  `cluster-manager` entry unless its `resources` or its `bases` lists the directory already; without
+  one Flux generates it and includes the directory by itself. A directory with two kustomization files
+  is refused: keep one there. A file the change adds that the base got after the plan is refused before
+  anything is written: call again.
 - **Which labels count.** An object's Flux labels count only when the Kustomization they name lists
   the object in its inventory; [docs/commit-mode.md](docs/commit-mode.md) has the rule and each answer.
 - **As whom.** With chart `github.enabled` and `github.tokenExchange`, the registration stays the
@@ -202,7 +205,9 @@ as files into the repository that owns the cluster and open one pull request as 
   cluster's Kustomization, which has left the organization's inventory, and its prune removes the
   release and so the cluster. The same call once more removes what the uninstall left.
 - **Removal.** The removal pull request deletes the pool's files (with the last pool the operator's and
-  the slice's too) and the kustomization entries; the nodes guard runs first as in apply. On a
+  the slice's too) and the kustomization entries; when `cluster-manager/` goes and the Kustomization's
+  directory has no kustomization file, it adds a `.gitkeep` there, so that the path Flux builds stays in
+  git. The nodes guard runs first as in apply. On a
   Kustomization that does not prune, `liveSteps` names `delete_node_pool` in mode apply after the merge,
   which tears the serving layer down in order. Apply mode refuses to change or delete a release Flux still
   applies from git (the Kustomization's inventory lists it), or one whose Kustomization cannot confirm

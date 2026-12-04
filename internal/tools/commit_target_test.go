@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/giantswarm/gitops-commit/commit"
-	fluxtarget "github.com/giantswarm/gitops-commit/target"
+	gitforge "github.com/giantswarm/gitops-commit/forge"
+	fluxtarget "github.com/giantswarm/gitops-commit/target/flux"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -21,7 +21,7 @@ import (
 
 // forgedFleet is the repository the Kustomization that forged labels name
 // builds from.
-var forgedFleet = commit.Repository{Owner: "acme", Name: "forged-fleet"}
+var forgedFleet = gitforge.Repository{Owner: "acme", Name: "forged-fleet"}
 
 // labelFlux points the Flux labels of the gvr object namespace/name at the
 // Kustomization default/ks: labels whoever may write the object can set.
@@ -131,11 +131,11 @@ func TestCommitTargetFollowsTheInventory(t *testing.T) {
 	}{
 		"forged labels": {
 			setup: forge(HelmReleaseGVR, "org-acme", "wc1", wc1Dir), refusal: true, none: true,
-			want: "no Flux Kustomization owns cluster org-acme/wc1 (Kustomization default/forged, named by the labels of HelmRelease org-acme/wc1, does not list it in its inventory): commit mode writes into the repository that owns the cluster, and this one has none — use mode apply",
+			want: "no Flux Kustomization owns cluster org-acme/wc1 (kept on the cluster: Kustomization default/forged, named by the labels of HelmRelease org-acme/wc1, does not list it in its inventory): commit mode writes into the repository that owns the cluster, and this one has none — use mode apply",
 		},
 		"missing from the inventory": {
 			setup: listing("acme-clusters-wc1"), refusal: true, none: true,
-			want: "no Flux Kustomization owns cluster org-acme/wc1 (Kustomization default/acme-clusters-wc1, named by the labels of HelmRelease org-acme/wc1, does not list it in its inventory)",
+			want: "no Flux Kustomization owns cluster org-acme/wc1 (kept on the cluster: Kustomization default/acme-clusters-wc1, named by the labels of HelmRelease org-acme/wc1, does not list it in its inventory)",
 		},
 		"no inventory yet": {
 			setup: withoutInventory("acme-clusters-wc1"), refusal: true,
@@ -321,11 +321,11 @@ func TestNewClusterTargetFollowsTheInventory(t *testing.T) {
 	}{
 		"forged labels": {
 			setup: forge(OrganizationGVR, "", "acme", "management-clusters/gazelle"), refusal: true,
-			want: "organization acme: not reconciled by a Flux Kustomization (Kustomization default/forged, named by the labels of Organization acme, does not list it in its inventory): commit mode writes into the repository that owns the organization, and this one has none — use mode apply",
+			want: "organization acme: not reconciled by a Flux Kustomization (kept on the cluster: Kustomization default/forged, named by the labels of Organization acme, does not list it in its inventory): commit mode writes into the repository that owns the organization, and this one has none — use mode apply",
 		},
 		"missing from the inventory": {
 			setup: listing("gazelle-gitops"), refusal: true,
-			want: "organization acme: not reconciled by a Flux Kustomization (Kustomization default/gazelle-gitops, named by the labels of Organization acme, does not list it in its inventory)",
+			want: "organization acme: not reconciled by a Flux Kustomization (kept on the cluster: Kustomization default/gazelle-gitops, named by the labels of Organization acme, does not list it in its inventory)",
 		},
 		"no inventory yet": {
 			setup: withoutInventory("gazelle-gitops"), refusal: true,

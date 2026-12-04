@@ -7,7 +7,8 @@ import (
 	"testing"
 
 	"filippo.io/age"
-	"github.com/giantswarm/gitops-commit/commit"
+	gitforge "github.com/giantswarm/gitops-commit/forge"
+	"github.com/giantswarm/gitops-commit/forge/forgetest"
 	"github.com/giantswarm/gitops-commit/layout"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,7 +16,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
-var fleet = commit.Repository{Owner: "acme", Name: "workload-clusters-fleet"}
+var fleet = gitforge.Repository{Owner: "acme", Name: "workload-clusters-fleet"}
 
 const (
 	wc1Dir    = "management-clusters/gazelle/organizations/acme/workload-clusters/wc1"
@@ -23,13 +24,13 @@ const (
 )
 
 // commitLab is the lab with wc1 owned by the fleet's Kustomization and the
-// fleet repository as a Fake carrying base.
-func commitLab(t *testing.T, base map[string][]byte) (*lab, *commit.Fake) {
+// fleet repository as a test remote carrying base.
+func commitLab(t *testing.T, base map[string][]byte) (*lab, *forgetest.Remote) {
 	t.Helper()
 	l := newLab(t, "installation.yaml")
 	l.add(t, l.installation, "commit.yaml")
 	labelFlux(t, l, HelmReleaseGVR, "org-acme", "wc1", "acme-clusters-wc1")
-	fake := commit.NewFake()
+	fake := forgetest.NewRemote()
 	fake.AddBranch(fleet, "main", base)
 	return l, fake
 }
@@ -38,7 +39,7 @@ func commitLab(t *testing.T, base map[string][]byte) (*lab, *commit.Fake) {
 // fresh age recipient.
 func sopsAge(t *testing.T) []byte {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateX25519Identity() //nolint:staticcheck // Existing repositories use X25519 recipients.
 	require.NoError(t, err)
 	return []byte("creation_rules:\n- path_regex: .*\\.enc\\.yaml\n  encrypted_regex: ^(data|stringData)$\n  age: " + id.Recipient().String() + "\n")
 }
@@ -49,7 +50,7 @@ type personKey struct{}
 
 // withFake offers commit mode against fake, with the grant asPerson put on
 // the call's context (none: the person has not granted the App).
-func withFake(fake *commit.Fake) Option {
+func withFake(fake *forgetest.Remote) Option {
 	return func(s *Service) {
 		WithGitHub(func(string) (GitHubRemote, error) { return fake, nil })(s)
 		WithGitHubUser(func(ctx context.Context) (*GitHubUserAccessToken, error) {

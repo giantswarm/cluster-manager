@@ -8,7 +8,7 @@ the object they change or delete: an object Flux applies from git is changed in 
 Whoever may write an object may set its `kustomize.toolkit.fluxcd.io/name` and
 `kustomize.toolkit.fluxcd.io/namespace` labels, so the labels alone are no proof. They count only
 when the Kustomization they name lists the object in its `status.inventory`
-([gitops-commit](https://github.com/giantswarm/gitops-commit)'s `target` package, read as you).
+([gitops-commit](https://github.com/giantswarm/gitops-commit)'s `target/flux` package, read as you).
 
 | The labels | Mode commit | Mode apply |
 |------------|-------------|------------|
