@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/giantswarm/gitops-commit/commit"
+	"github.com/giantswarm/gitops-commit/forge/forgetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -18,12 +18,12 @@ const (
 )
 
 // clusterCommitLab is the releases lab with the Organizations and the fleet
-// repository as a Fake carrying base.
-func clusterCommitLab(t *testing.T, base map[string][]byte) (*lab, *Service, *commit.Fake) {
+// repository as a test remote carrying base.
+func clusterCommitLab(t *testing.T, base map[string][]byte) (*lab, *Service, *forgetest.Remote) {
 	t.Helper()
 	l := newLab(t, "releases.yaml")
 	l.add(t, l.installation, "organizations.yaml")
-	fake := commit.NewFake()
+	fake := forgetest.NewRemote()
 	fake.AddBranch(fleet, "main", base)
 	return l, l.service(Config{Installation: "gazelle"}, WithChartReader(releaseCharts(t)), withFake(fake)), fake
 }
@@ -133,14 +133,14 @@ func TestCreateClusterCommitRefusals(t *testing.T) {
 }
 
 // deleteCommitLab is delete_cluster's installation with the Organizations,
-// and the fleet repository as a Fake carrying dev01 as create_cluster's
-// commit wrote it (with a GPU pool under its cluster-manager directory)
-// beside wc1.
-func deleteCommitLab(t *testing.T, base map[string][]byte) (*lab, *Service, *commit.Fake) {
+// and the fleet repository as a test remote carrying dev01 as
+// create_cluster's commit wrote it (with a GPU pool under its cluster-manager
+// directory) beside wc1.
+func deleteCommitLab(t *testing.T, base map[string][]byte) (*lab, *Service, *forgetest.Remote) {
 	t.Helper()
 	l := newLab(t, "cluster-delete.yaml").target(t, wc1APIServer, "wc1-serving.yaml")
 	l.add(t, l.installation, "organizations.yaml")
-	fake := commit.NewFake()
+	fake := forgetest.NewRemote()
 	fake.AddBranch(fleet, "main", base)
 	return l, l.service(Config{Installation: "gazelle"}, withFake(fake)), fake
 }

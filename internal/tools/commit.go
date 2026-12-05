@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/giantswarm/gitops-commit/commit"
+	gitforge "github.com/giantswarm/gitops-commit/forge"
 	"github.com/giantswarm/gitops-commit/layout"
 	"github.com/giantswarm/gitops-commit/provenance"
-	fluxtarget "github.com/giantswarm/gitops-commit/target"
+	gitopstarget "github.com/giantswarm/gitops-commit/target"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -37,12 +37,14 @@ const (
 )
 
 // GitHubRemote is what commit mode needs of GitHub: the pull request seams
-// and the reads of the base (gitops-commit's Remote, Reader and Lister),
+// and the reads of the base (gitops-commit's Remote, Reader, Lister and
+// HeadReader: forge.Open reads the base's head before it adds a file),
 // acting as the person.
 type GitHubRemote interface {
-	commit.Remote
-	commit.Reader
-	commit.Lister
+	gitforge.Remote
+	gitforge.Reader
+	gitforge.Lister
+	gitforge.HeadReader
 }
 
 // RemoteFor builds the GitHub remote from the person's App user token.
@@ -162,13 +164,13 @@ func commitLocationOf(ctx context.Context, dyn dynamic.Interface, c *unstructure
 		labels := owner.GetLabels()
 		return commitLocation{}, fmt.Errorf("get Kustomization %s/%s owning cluster %s: %w", labels[labelKustomizeNamespace], labels[labelKustomizeName], name, flux.gone)
 	case flux.notApplied != nil:
-		return commitLocation{}, fmt.Errorf("%w: no Flux Kustomization owns cluster %s/%s (%s)", errNotFromGit, ns, name, fluxReason(flux.notApplied, fluxtarget.ErrNotApplied))
+		return commitLocation{}, fmt.Errorf("%w: no Flux Kustomization owns cluster %s/%s (%s)", errNotFromGit, ns, name, fluxReason(flux.notApplied, gitopstarget.ErrNotApplied))
 	case flux.unconfirmed != "":
 		return commitLocation{}, fmt.Errorf("cluster %s/%s: %w (%s)", ns, name, errUnconfirmed, flux.unconfirmed)
 	case flux.sourceErr != nil:
 		return commitLocation{}, fmt.Errorf("cluster %s: %w", name, flux.sourceErr)
 	}
-	return commitLocation{Location: flux.target.Location, kustomization: flux.kustomization, prune: flux.target.Kustomization.Prune}, nil
+	return commitLocation{Location: flux.target.Location, kustomization: flux.kustomization, prune: flux.target.Controller.Prunes}, nil
 }
 
 // commitLocationFor is commitLocationOf for a write in commit mode: a
@@ -221,11 +223,21 @@ func (s *Service) gitHubFor(ctx context.Context) (GitHubRemote, *GitHubUserAcces
 	return remote, gh, nil
 }
 
-// commitError answers a token GitHub refused with the consent to renew.
+// commitError answers a token GitHub refused with the consent to renew, and
+// the repository's conflicts with the way out: a file the change adds that
+// the base got meanwhile (nothing is written to the repository, and a new
+// call plans against the new base; a live write of the call is done by
+// then), and a directory with two kustomization files, which Kustomize
+// refuses to build.
 func commitError(err error) error {
-	var auth *commit.AuthError
-	if errors.As(err, &auth) {
+	var auth *gitforge.AuthError
+	switch {
+	case errors.As(err, &auth):
 		return &ErrRefused{Reason: fmt.Sprintf("GitHub refused your token on %s (status %d): reconnect cluster-manager in muster (core_auth_login server=cluster-manager) — the App must be installed on the repository and your account must be allowed to push to it", auth.Op, auth.Status)}
+	case errors.Is(err, gitforge.ErrFileExists):
+		return &ErrRefused{Reason: err.Error() + ": the file was added on the base meanwhile; call again"}
+	case errors.Is(err, layout.ErrMultipleKustomizationFiles):
+		return &ErrRefused{Reason: err.Error() + ": keep one kustomization file there"}
 	}
 	return err
 }
@@ -271,7 +283,7 @@ type commitPlan struct {
 // readBase reads a file at the base branch; nil without error when absent.
 func readBase(ctx context.Context, remote GitHubRemote, loc commitLocation, p string) ([]byte, error) {
 	raw, err := remote.ReadFile(ctx, loc.Repository, loc.Branch, p)
-	if errors.Is(err, commit.ErrFileNotFound) {
+	if errors.Is(err, gitforge.ErrFileNotFound) {
 		return nil, nil
 	}
 	if err != nil {
@@ -296,11 +308,16 @@ func planCommit(ctx context.Context, remote GitHubRemote, loc commitLocation, wr
 	return &commitPlan{Plan: plan, target: loc.target(), remote: remote}, nil
 }
 
-// actions are the plan's files as the answer reports them.
+// actions are the plan's files as the answer reports them. A removal of a
+// file the base does not carry (layout.Missing) changes nothing and is left
+// out.
 func (p *commitPlan) actions() []CommitFile {
-	out := make([]CommitFile, len(p.Files))
-	for i, f := range p.Files {
-		out[i] = CommitFile{Path: f.Path, Action: string(f.Action), Content: string(f.Content)}
+	out := make([]CommitFile, 0, len(p.Files))
+	for _, f := range p.Files {
+		if f.Action == layout.Missing {
+			continue
+		}
+		out = append(out, CommitFile{Path: f.Path, Action: string(f.Action), Content: string(f.Content)})
 	}
 	return out
 }
@@ -320,7 +337,7 @@ func (p *commitPlan) open(ctx context.Context, gh *GitHubUserAccessToken, branch
 	if dryRun || !p.Changed() {
 		return out, nil
 	}
-	prs, err := commit.Open(ctx, p.remote, commit.Request{Branch: branch, Title: title, Body: body}, []commit.Change{p.Change()})
+	prs, err := gitforge.Open(ctx, p.remote, gitforge.Request{Branch: branch, Title: title, Body: body}, []gitforge.Change{p.Change()})
 	if err != nil {
 		return nil, commitError(err)
 	}

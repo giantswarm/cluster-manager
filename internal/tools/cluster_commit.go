@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,8 +8,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/gitops-commit/layout"
-	"github.com/giantswarm/gitops-commit/provenance"
-	fluxtarget "github.com/giantswarm/gitops-commit/target"
+	gitopstarget "github.com/giantswarm/gitops-commit/target"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -59,6 +57,10 @@ func (s *Service) commitCreateCluster(ctx context.Context, dyn dynamic.Interface
 	return nil
 }
 
+// errOrganizationNotFromGit is an Organization no Flux Kustomization
+// reconciles from git: no repository owns it.
+var errOrganizationNotFromGit = errors.New("not reconciled by a Flux Kustomization")
+
 // clusterPlace follows the Organization to the repository that owns it: the
 // Flux Kustomization that lists the Organization CR in its inventory, then
 // that Kustomization's GitRepository (gitops-commit's Flux resolver). The
@@ -82,36 +84,26 @@ func clusterPlace(ctx context.Context, dyn dynamic.Interface, installation, orga
 	case flux.gone != nil:
 		return layout.Cluster{}, fmt.Errorf("get Kustomization %s/%s owning organization %s: %w", ksNamespace, ksName, organization, flux.gone)
 	case flux.notApplied != nil && ksName == "" && ksNamespace == "":
-		return layout.Cluster{}, clusterLayoutError(fmt.Errorf("organization %s: %w", organization, layout.ErrNotReconciled))
+		return layout.Cluster{}, clusterLayoutError(fmt.Errorf("organization %s: %w", organization, errOrganizationNotFromGit))
 	case flux.notApplied != nil:
-		return layout.Cluster{}, clusterLayoutError(fmt.Errorf("organization %s: %w (%s)", organization, layout.ErrNotReconciled, fluxReason(flux.notApplied, fluxtarget.ErrNotApplied)))
+		return layout.Cluster{}, clusterLayoutError(fmt.Errorf("organization %s: %w (%s)", organization, errOrganizationNotFromGit, fluxReason(flux.notApplied, gitopstarget.ErrNotApplied)))
 	case flux.unconfirmed != "":
 		return layout.Cluster{}, &ErrRefused{Reason: fmt.Sprintf("organization %s: the repository that owns it cannot be confirmed (%s): commit mode writes into that repository — call again once Flux has applied that Kustomization and you may read it", organization, flux.unconfirmed)}
 	case flux.sourceErr != nil:
 		return layout.Cluster{}, clusterLayoutError(fmt.Errorf("organization %s: %w", organization, flux.sourceErr))
 	}
-	place, err := layout.NewCluster(targetFlux(flux.target), flux.target.Kustomization.Namespace, flux.target.Kustomization.Name, installation, organization, name)
+	place, err := layout.NewCluster(flux.target, installation, organization, name)
 	if err != nil {
 		return layout.Cluster{}, clusterLayoutError(err)
 	}
 	return place, nil
 }
 
-// targetFlux is the Flux objects layout.NewCluster takes for t, the
-// resolver's target of the Organization: the Kustomization and a
-// GitRepository on t's repository and branch, which resolve to t's location
-// again. layout.NewCluster then checks the names and places the cluster.
-func targetFlux(t fluxtarget.Target) provenance.Flux {
-	k := t.Kustomization
-	repo := provenance.GitRepository{Name: k.SourceRef.Name, Namespace: cmp.Or(k.SourceRef.Namespace, k.Namespace), URL: "https://github.com/" + t.Repository.String(), Branch: t.Branch}
-	return provenance.Flux{Kustomizations: []provenance.Kustomization{k}, GitRepositories: []provenance.GitRepository{repo}}
-}
-
 // clusterLayoutError answers the layout's refusals with the way out.
 func clusterLayoutError(err error) error {
 	var secret *layout.SecretError
 	switch {
-	case errors.Is(err, layout.ErrNotReconciled):
+	case errors.Is(err, errOrganizationNotFromGit):
 		return &ErrRefused{Reason: err.Error() + ": commit mode writes into the repository that owns the organization, and this one has none — use mode apply"}
 	case errors.Is(err, layout.ErrNoOrganization):
 		return &ErrRefused{Reason: err.Error() + ": the repository that reconciles the Organization keeps no directory for it — add the organization's directory there, or use mode apply"}
