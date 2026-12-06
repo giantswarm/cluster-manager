@@ -8,7 +8,7 @@ require (
 	filippo.io/age v1.4.0
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/giantswarm/gitops-commit v0.15.2
-	github.com/giantswarm/mcp-oauth v1.26.3
+	github.com/giantswarm/mcp-oauth v1.27.0
 	github.com/giantswarm/mcp-toolkit v0.18.0
 	github.com/giantswarm/mcp-toolkit/k8s v0.2.0
 	github.com/giantswarm/mcp-toolkit/telemetry v0.1.1
