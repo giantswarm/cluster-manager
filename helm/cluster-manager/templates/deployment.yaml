@@ -110,7 +110,7 @@ spec:
               value: none
             {{- end }}
             {{- if .Values.oauth.enabled }}
-            {{- /* mcp-oauth's settings (oauthconfig.SettingsFromEnv). */}}
+            {{- /* mcp-oauth's settings (oauthconfig). */}}
             {{- $oauth := include "cluster-manager.oauth" . | fromJson }}
             {{- $rs := .Values.oauth.resourceServer }}
             {{- $as := .Values.oauth.authorizationServer }}
