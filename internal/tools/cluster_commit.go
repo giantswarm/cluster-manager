@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
+	sigsyaml "sigs.k8s.io/yaml"
 
 	"github.com/giantswarm/cluster-manager/internal/compose"
 )
@@ -31,9 +32,6 @@ func (s *Service) commitCreateCluster(ctx context.Context, dyn dynamic.Interface
 	if err != nil {
 		return err
 	}
-	if err := s.checkAsCaller(ctx, objs, nil, false); err != nil {
-		return err
-	}
 	files, err := releaseFiles(place.Directory(), objs)
 	if err != nil {
 		return err
@@ -41,6 +39,17 @@ func (s *Service) commitCreateCluster(ctx context.Context, dyn dynamic.Interface
 	built, err := layout.BuildCluster(ctx, remote, place, files)
 	if err != nil {
 		return clusterLayoutError(err)
+	}
+	write := fileObjects(objs)
+	ks, err := plannedObject(built.Plan, place.KustomizationPath())
+	if err != nil {
+		return err
+	}
+	if ks != nil {
+		write = append(write, ks)
+	}
+	if err := s.dryRunAsCaller(ctx, write, nil); err != nil {
+		return err
 	}
 	plan := &commitPlan{Plan: built.Plan, target: &CommitTarget{
 		Repository: place.Repository.String(), Branch: place.Branch, Path: place.Directory().Path(),
@@ -58,6 +67,39 @@ func (s *Service) commitCreateCluster(ctx context.Context, dyn dynamic.Interface
 	out.Commit = res
 	out.NextStep = commitNextStep(plan, res, dryRun, "the cluster", gh.Login, fmt.Sprintf("Flux Kustomization %s applies the cluster's Kustomization %s, which creates the cluster within its interval, and list_clusters shows it — create_node_pool in mode commit then writes its pools under %s/%s/", plan.target.Kustomization, built.Kustomization, plan.target.Path, CommitDirectory))
 	return nil
+}
+
+// clusterRemovals are the objects a merged cluster removal deletes where the
+// organization's Kustomization prunes: the cluster's Flux Kustomization
+// (namespace/name), and with it the cluster's release.
+func clusterRemovals(kustomization, ns, cluster string) []objectRef {
+	ksNamespace, ksName, _ := strings.Cut(kustomization, "/")
+	return append([]objectRef{{KustomizationGVR, ksNamespace, ksName}}, clusterRelease(ns, cluster)...)
+}
+
+// clusterRelease is what create_cluster lands for a cluster and
+// delete_cluster in mode apply deletes: the release, its source and its
+// values.
+func clusterRelease(ns, cluster string) []objectRef {
+	return []objectRef{
+		{HelmReleaseGVR, ns, cluster},
+		{compose.OCIRepositoryGVR, ns, cluster},
+		{ConfigMapGVR, ns, compose.ClusterValuesName(cluster)},
+	}
+}
+
+// plannedObject is the object of the plan's file p as the merge writes it;
+// nil when the plan leaves p unchanged.
+func plannedObject(plan *layout.Plan, p string) (*unstructured.Unstructured, error) {
+	raw := plan.Change().Files[p]
+	if raw == nil {
+		return nil, nil
+	}
+	obj := &unstructured.Unstructured{}
+	if err := sigsyaml.Unmarshal(raw, &obj.Object); err != nil {
+		return nil, fmt.Errorf("read %s of the plan: %w", p, err)
+	}
+	return obj, nil
 }
 
 // errOrganizationNotFromGit is an Organization no Flux Kustomization
@@ -148,17 +190,23 @@ func (s *Service) commitDeleteCluster(ctx context.Context, dyn dynamic.Interface
 	if !built.Changed() {
 		return &ErrRefused{Reason: fmt.Sprintf("cluster %s is not in %s (no %s on %s): it was landed in mode apply — remove it with mode apply", in.Name, place.Repository, place.KustomizationPath(), place.Branch)}
 	}
-	if hr != nil {
-		if err := s.checkAsCaller(ctx, nil, []*unstructured.Unstructured{hr}, built.Prune); err != nil {
-			return err
-		}
-	}
 	plan := &commitPlan{Plan: built.Plan, target: &CommitTarget{
 		Repository: place.Repository.String(), Branch: place.Branch, Path: place.Directory().Path(),
 		Kustomization: place.Owner.Namespace + "/" + place.Owner.Name, Prune: built.Prune,
 	}, remote: remote}
 	registered, err := backendsOf(ctx, dyn, s.cfg.ModelManagerNamespace, in.Name)
 	if err != nil {
+		return err
+	}
+	deletes := backendRefs(s.cfg.ModelManagerNamespace, registered)
+	if built.Prune {
+		deletes = append(deletes, clusterRemovals(built.Kustomization, ns, in.Name)...)
+	}
+	removed, err := liveObjects(ctx, dyn, deletes)
+	if err != nil {
+		return err
+	}
+	if err := s.dryRunAsCaller(ctx, nil, removed); err != nil {
 		return err
 	}
 	if len(registered) > 0 {

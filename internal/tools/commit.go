@@ -285,28 +285,39 @@ func fileObject(obj *unstructured.Unstructured) *unstructured.Unstructured {
 	return obj
 }
 
-// checkAsCaller asks the cluster whether it accepts the commit's change from
-// the caller (gitops-commit's dry run): every object written is applied, and
-// every object removed is deleted when the Kustomization prunes, with
-// DryRunAll and the call's clients, so RBAC and admission decide as for a
-// write in mode apply. It runs before any live write and before the pull
-// request; a refusal is an *ErrRefused naming each refused object.
-func (s *Service) checkAsCaller(ctx context.Context, write, remove []*unstructured.Unstructured, prune bool) error {
+// dryRunAsCaller asks the cluster whether it accepts, from the caller, what
+// a commit-mode call changes (gitops-commit's dryrun.Check, DryRunAll, the
+// call's clients): every object of write is server-side applied, every
+// object of remove deleted, so RBAC and admission decide as for the same
+// writes in mode apply. write carries the objects as they land: a file's as
+// fileObject renders it, a live one as sent. remove is every object the call
+// deletes: live, and through the merge where the Kustomization prunes; the
+// caller leaves the merge's out where it does not. It runs before any live
+// write and before the pull request; a refusal is an *ErrRefused naming each
+// refused object.
+func (s *Service) dryRunAsCaller(ctx context.Context, write, remove []*unstructured.Unstructured) error {
 	k, err := s.clients(ctx)
 	if err != nil {
 		return err
 	}
-	change := manifest.Change{Prune: prune}
-	for _, obj := range write {
-		change.Apply = append(change.Apply, fileObject(obj))
-	}
-	change.Remove = remove
+	// Prune makes dryrun.Check delete remove, which holds only deletions
+	// that take effect.
+	change := manifest.Change{Apply: write, Remove: remove, Prune: true}
 	mapper := restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(k.Discovery))
 	err = dryrun.Check(ctx, k.Dynamic, mapper, compose.ManagedBy, change)
 	if errors.Is(err, dryrun.ErrRefused) {
 		return &ErrRefused{Reason: err.Error() + ": commit mode opens the pull request only for a change the cluster accepts from you"}
 	}
 	return err
+}
+
+// fileObjects are objs as their files carry them (fileObject).
+func fileObjects(objs []*unstructured.Unstructured) []*unstructured.Unstructured {
+	out := make([]*unstructured.Unstructured, 0, len(objs))
+	for _, obj := range objs {
+		out = append(out, fileObject(obj))
+	}
+	return out
 }
 
 // commitPlan is the change set of one write (gitops-commit's layout) with

@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -59,14 +58,23 @@ func (s *Service) commitCreate(ctx context.Context, dyn dynamic.Interface, c *un
 		return err
 	}
 	var remove []string
-	if stale := pc.fileOf("Secret", compose.ValuesSecretName(c.GetName(), in.Pool.Name)); files[stale] == nil {
+	var deletes []objectRef
+	secret := compose.ValuesSecretName(c.GetName(), in.Pool.Name)
+	if stale := pc.fileOf("Secret", secret); files[stale] == nil {
 		remove = append(remove, stale)
+		if pc.loc.prune {
+			deletes = append(deletes, objectRef{compose.SecretGVR, c.GetNamespace(), secret})
+		}
 	}
 	plan, err := planCommit(ctx, pc.remote, pc.loc, files, remove)
 	if err != nil {
 		return err
 	}
-	if err := s.checkAsCaller(ctx, append(slices.Clone(releases), live...), nil, false); err != nil {
+	removed, err := liveObjects(ctx, dyn, deletes)
+	if err != nil {
+		return err
+	}
+	if err := s.dryRunAsCaller(ctx, append(fileObjects(releases), live...), removed); err != nil {
 		return err
 	}
 	for _, obj := range releases {
@@ -103,32 +111,42 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 		return &ErrRefused{Reason: fmt.Sprintf("node pool %s is not in %s (no %s on %s): it was landed in mode apply — remove it with mode apply", in.Name, pc.loc.Repository, poolFile, pc.loc.Branch)}
 	}
 	var remove []string
-	var fileTargets, liveTargets []objectRef
+	var deletes, liveTargets []objectRef
 	for _, t := range targets {
 		switch t.gvr {
 		case HelmReleaseGVR, compose.OCIRepositoryGVR:
 			remove = append(remove, pc.fileOf("HelmRelease", t.name))
-			fileTargets = append(fileTargets, t)
 		case compose.SecretGVR:
 			remove = append(remove, pc.fileOf("Secret", t.name))
-			fileTargets = append(fileTargets, t)
 		default:
 			liveTargets = append(liveTargets, t)
+			deletes = append(deletes, t)
+			continue
+		}
+		if pc.loc.prune {
+			deletes = append(deletes, t)
 		}
 	}
 	plan, err := planCommit(ctx, pc.remote, pc.loc, nil, dedupe(remove))
 	if err != nil {
 		return err
 	}
-	removed, err := liveObjects(ctx, dyn, fileTargets)
+	removed, err := liveObjects(ctx, dyn, deletes)
 	if err != nil {
 		return err
 	}
 	var write []*unstructured.Unstructured
 	if backend != nil {
 		write = append(write, backend.obj)
+		shared, err := sharedBackendToRetire(ctx, dyn, backend.obj.GetNamespace(), c.GetName(), backend.obj.GetName())
+		if err != nil {
+			return err
+		}
+		if shared != nil {
+			removed = append(removed, shared)
+		}
 	}
-	if err := s.checkAsCaller(ctx, write, removed, pc.loc.prune); err != nil {
+	if err := s.dryRunAsCaller(ctx, write, removed); err != nil {
 		return err
 	}
 	if backend != nil {

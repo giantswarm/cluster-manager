@@ -91,6 +91,7 @@ var listKinds = map[schema.GroupVersionResource]string{
 	ClusterGVR:                      "ClusterList",
 	MachinePoolGVR:                  "MachinePoolList",
 	HelmReleaseGVR:                  "HelmReleaseList",
+	KustomizationGVR:                "KustomizationList",
 	ReleaseGVR:                      "ReleaseList",
 	compose.OCIRepositoryGVR:        "OCIRepositoryList",
 	compose.SecretGVR:               "SecretList",

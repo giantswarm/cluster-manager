@@ -143,11 +143,7 @@ func (s *Service) DeleteCluster(ctx context.Context, in DeleteClusterInput) (*Wr
 	}
 	targets := backendRefs(s.cfg.ModelManagerNamespace, registered)
 	if merged == nil {
-		targets = append(targets,
-			objectRef{HelmReleaseGVR, ns, in.Name},
-			objectRef{compose.OCIRepositoryGVR, ns, in.Name},
-			objectRef{ConfigMapGVR, ns, compose.ClusterValuesName(in.Name)},
-		)
+		targets = append(targets, clusterRelease(ns, in.Name)...)
 	}
 	plans, err := planDeletes(ctx, dyn, targets)
 	if err != nil {
