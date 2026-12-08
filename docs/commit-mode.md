@@ -43,8 +43,11 @@ makes it.
 
 ## Order of the writes
 
-1. The dry run above.
-2. The pull request. If it does not open, nothing is written live.
-3. The live writes: the backend registrations, written, re-written or removed, and the objects
-   `delete_node_pool` removes live. If one fails, the pull request is closed and its branch
-   deleted; the answer names the live writes made before the failure, which stay.
+1. The live writes are planned: every refusal they can meet (an object someone else owns, one
+   Flux applies from git) comes here.
+2. The dry run above.
+3. The pull request. If it does not open, nothing is written live.
+4. The live writes: the backend registrations, written, re-written or removed, and the objects
+   `delete_node_pool` removes live. If one fails, the pull request the call opened is closed and
+   its branch deleted; one an earlier call with the same arguments opened stays open. The answer
+   names the live writes made before the failure, which stay.

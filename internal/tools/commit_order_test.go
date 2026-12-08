@@ -58,11 +58,51 @@ func TestCreateNodePoolCommitOrder(t *testing.T) {
 		_, err := l.service(Config{Installation: "gazelle"}, withFake(fake)).CreateNodePool(asPerson(context.Background()), commitMode(l4("wc1", "gpu-l4", false)))
 		require.ErrorContains(t, err, "etcd unavailable")
 		assert.ErrorContains(t, err, "is closed and its branch deleted")
+		assert.NotContains(t, err.Error(), "live writes made before the failure", "the failed write is not named as made")
 		prs := fake.PullRequests()
 		require.Len(t, prs, 1)
 		assert.True(t, prs[0].Closed)
 		assert.Empty(t, fake.Files(fleet, prs[0].Head))
 	})
+}
+
+// TestCreateNodePoolCommitRefusalBeforeThePullRequest: a backend document
+// someone else owns is refused while the live writes are planned, before
+// the pull request opens.
+func TestCreateNodePoolCommitRefusalBeforeThePullRequest(t *testing.T) {
+	l, fake := commitLab(t, map[string][]byte{wc1Dir + "/cluster/kustomization.yaml": []byte("resources: []\n"), ".sops.yaml": sopsAge(t)})
+	foreign := &unstructured.Unstructured{}
+	foreign.SetAPIVersion("v1")
+	foreign.SetKind("ConfigMap")
+	foreign.SetNamespace("agent-platform")
+	foreign.SetName(wc1Backend)
+	_, err := l.installation.Resource(ConfigMapGVR).Namespace("agent-platform").Create(context.Background(), foreign, metav1.CreateOptions{})
+	require.NoError(t, err)
+	_, err = l.service(Config{Installation: "gazelle"}, withFake(fake)).CreateNodePool(asPerson(context.Background()), commitMode(l4("wc1", "gpu-l4", false)))
+	var refused *ErrRefused
+	require.ErrorAs(t, err, &refused)
+	assert.Contains(t, err.Error(), "ConfigMap agent-platform/"+wc1Backend+" exists")
+	assert.Empty(t, fake.PullRequests())
+}
+
+// TestCreateNodePoolCommitLiveFailureKeepsAnEarlierPullRequest: a re-run
+// whose live write fails leaves open the pull request an earlier call
+// opened on the same branch.
+func TestCreateNodePoolCommitLiveFailureKeepsAnEarlierPullRequest(t *testing.T) {
+	ctx := context.Background()
+	l, fake := commitLab(t, map[string][]byte{wc1Dir + "/cluster/kustomization.yaml": []byte("resources: []\n"), ".sops.yaml": sopsAge(t)})
+	branch := "cluster-manager/add-" + compose.ReleaseName("wc1", "gpu-l4")
+	require.NoError(t, fake.CreateBranch(ctx, fleet, branch, "main"))
+	require.NoError(t, fake.Commit(ctx, fleet, branch, "earlier call", map[string][]byte{"earlier.yaml": []byte("x: 1\n")}))
+	earlier, err := fake.OpenPullRequest(ctx, fleet, branch, "main", "earlier call", "")
+	require.NoError(t, err)
+	failLive(t, l, "create", ConfigMapGVR.Resource)
+	_, err = l.service(Config{Installation: "gazelle"}, withFake(fake)).CreateNodePool(asPerson(ctx), commitMode(l4("wc1", "gpu-l4", false)))
+	require.ErrorContains(t, err, "etcd unavailable")
+	assert.ErrorContains(t, err, earlier.URL+" stays open: an earlier call opened it")
+	prs := fake.PullRequests()
+	require.Len(t, prs, 1)
+	assert.False(t, prs[0].Closed)
 }
 
 // TestDeleteClusterCommitLiveFailureClosesThePullRequest: the backend

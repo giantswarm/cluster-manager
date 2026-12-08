@@ -373,6 +373,16 @@ func actionOf(obj *unstructured.Unstructured) ObjectAction {
 	return ObjectAction{APIVersion: obj.GetAPIVersion(), Kind: obj.GetKind(), Name: obj.GetName(), Namespace: obj.GetNamespace()}
 }
 
+// object is the object act names, as much of it as a dry-run delete needs.
+func (act ObjectAction) object() *unstructured.Unstructured {
+	obj := &unstructured.Unstructured{}
+	obj.SetAPIVersion(act.APIVersion)
+	obj.SetKind(act.Kind)
+	obj.SetNamespace(act.Namespace)
+	obj.SetName(act.Name)
+	return obj
+}
+
 // mergedRemoval is the cluster's own Flux Kustomization ks (namespace/name)
 // after its removal was merged into a repository whose Kustomization does not
 // prune: named <installation>-clusters-<cluster> as create_cluster's commit

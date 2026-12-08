@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/gitops-commit/layout"
+	"github.com/giantswarm/gitops-commit/manifest"
 	gitopstarget "github.com/giantswarm/gitops-commit/target"
 	fluxtarget "github.com/giantswarm/gitops-commit/target/flux"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -49,7 +50,7 @@ func (s *Service) commitCreateCluster(ctx context.Context, dyn dynamic.Interface
 	if ks != nil {
 		write = append(write, ks)
 	}
-	if err := s.dryRunAsCaller(ctx, write, nil); err != nil {
+	if err := s.dryRunAsCaller(ctx, manifest.Change{Apply: write}, liveWrites{}); err != nil {
 		return err
 	}
 	plan := &commitPlan{Plan: built.Plan, target: &CommitTarget{
@@ -100,8 +101,11 @@ func clusterRemovals(ctx context.Context, dyn dynamic.Interface, kustomization s
 }
 
 // collectsOnDelete reports whether deleting the Kustomization deletes what
-// it applied: kustomize-controller's spec.deletionPolicy, whose default
-// MirrorPrune follows spec.prune.
+// it applied, by spec.deletionPolicy as kustomize-controller's finalizer
+// reads it (finalizerShouldDeleteResources): Delete and WaitForTermination
+// delete, Orphan keeps, the default MirrorPrune follows spec.prune. Unlike
+// the finalizer it ignores spec.suspend: a Kustomization suspended at the
+// check can be resumed before the merge.
 func collectsOnDelete(ks *unstructured.Unstructured) bool {
 	policy, _, _ := unstructured.NestedString(ks.Object, "spec", "deletionPolicy")
 	switch policy {
@@ -235,18 +239,18 @@ func (s *Service) commitDeleteCluster(ctx context.Context, dyn dynamic.Interface
 	if err != nil {
 		return err
 	}
-	removed, err := liveObjects(ctx, dyn, backendRefs(s.cfg.ModelManagerNamespace, registered))
+	backends, err := planDeletes(ctx, dyn, backendRefs(s.cfg.ModelManagerNamespace, registered))
 	if err != nil {
 		return err
 	}
-	if built.Prune {
-		merged, err := clusterRemovals(ctx, dyn, built.Kustomization)
-		if err != nil {
+	live := liveWrites{delete: backends}
+	merge := manifest.Change{Prune: built.Prune}
+	if merge.Prune {
+		if merge.Remove, err = clusterRemovals(ctx, dyn, built.Kustomization); err != nil {
 			return err
 		}
-		removed = append(removed, merged...)
 	}
-	if err := s.dryRunAsCaller(ctx, nil, removed); err != nil {
+	if err := s.dryRunAsCaller(ctx, merge, live); err != nil {
 		return err
 	}
 	if out.WithCluster, err = clusterReleases(ctx, dyn, ns, in.Name); err != nil {
@@ -265,25 +269,8 @@ func (s *Service) commitDeleteCluster(ctx context.Context, dyn dynamic.Interface
 	}
 	out.Commit = res
 	out.NextStep = commitNextStep(plan, res, in.DryRun, "the removal", gh.Login, "then the live step commit.liveSteps names")
-	if len(registered) > 0 {
-		if err := s.removeBackends(ctx, dyn, registered, in.DryRun, out, start); err != nil {
-			return plan.undo(ctx, out, err)
-		}
+	if err := live.make(ctx, dyn, in.DryRun, out, s.budget(ctx, start, 0)); err != nil {
+		return plan.closeOnLiveFailure(ctx, out, err)
 	}
-	return nil
-}
-
-// removeBackends deletes the cluster's backend registrations live, as the
-// teardown of delete_cluster in mode apply does.
-func (s *Service) removeBackends(ctx context.Context, dyn dynamic.Interface, registered []string, dryRun bool, out *WriteResult, start time.Time) error {
-	plans, err := planDeletes(ctx, dyn, backendRefs(s.cfg.ModelManagerNamespace, registered))
-	if err != nil {
-		return err
-	}
-	td := newTeardown(ctx, dyn, dryRun, out, s.budget(ctx, start, 0))
-	if err := td.deleteAll(plans); err != nil {
-		return err
-	}
-	td.finish()
 	return nil
 }

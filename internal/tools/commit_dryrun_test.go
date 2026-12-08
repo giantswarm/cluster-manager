@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,7 +29,7 @@ func TestCreateClusterCommitRefusedForTheCaller(t *testing.T) {
 		"the cluster's Flux Kustomization": {gvr: KustomizationGVR, refusedWrite: "apply Kustomization default/gazelle-clusters-dev01"},
 	} {
 		for _, dryRun := range []bool{true, false} {
-			t.Run(name, func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s, dryRun %t", name, dryRun), func(t *testing.T) {
 				l, svc, fake := clusterCommitLab(t, acmeBase())
 				forbidAsCaller(t, l.installation, "patch", tc.gvr)
 				log := recordWrites(t, l)
