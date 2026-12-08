@@ -7,12 +7,12 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/giantswarm/gitops-commit/dryrun/dryruntest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/dns/dnsmessage"
@@ -21,7 +21,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/discovery"
 	discoveryfake "k8s.io/client-go/discovery/fake"
 	"k8s.io/client-go/dynamic"
@@ -151,33 +150,8 @@ func newFake(t *testing.T, fixture string, absent ...schema.GroupVersionResource
 			return true, nil, apierrors.NewNotFound(gvr.GroupResource(), "")
 		})
 	}
-	dyn.PrependReactor("patch", "*", answerDryRunApply)
-	dyn.PrependReactor("delete", "*", answerDryRunDelete)
+	dryruntest.Answer(dyn)
 	return dyn
-}
-
-// answerDryRunApply answers a server-side apply with DryRunAll as the
-// apiserver does: the applied object, nothing persisted.
-func answerDryRunApply(action k8stesting.Action) (bool, runtime.Object, error) {
-	patch, ok := action.(k8stesting.PatchActionImpl)
-	if !ok || patch.PatchType != types.ApplyPatchType || !slices.Contains(patch.PatchOptions.DryRun, metav1.DryRunAll) {
-		return false, nil, nil
-	}
-	obj := &unstructured.Unstructured{}
-	if err := obj.UnmarshalJSON(patch.Patch); err != nil {
-		return true, nil, err
-	}
-	return true, obj, nil
-}
-
-// answerDryRunDelete answers a delete with DryRunAll as the apiserver does:
-// nothing removed.
-func answerDryRunDelete(action k8stesting.Action) (bool, runtime.Object, error) {
-	del, ok := action.(k8stesting.DeleteActionImpl)
-	if !ok || !slices.Contains(del.DeleteOptions.DryRun, metav1.DryRunAll) {
-		return false, nil, nil
-	}
-	return true, nil, nil
 }
 
 // forbidAsCaller makes dyn refuse the caller's dry-run writes (verb "patch"
@@ -187,9 +161,7 @@ func forbidAsCaller(t *testing.T, dyn dynamic.Interface, verb string, gvr schema
 	t.Helper()
 	fake, ok := dyn.(*dynamicfake.FakeDynamicClient)
 	require.True(t, ok, "a fake dynamic client")
-	fake.PrependReactor(verb, gvr.Resource, func(action k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewForbidden(gvr.GroupResource(), "", errors.New("the caller may not "+verb+" "+gvr.Resource))
-	})
+	dryruntest.Refuse(fake, verb, gvr)
 }
 
 // The apiservers of the fixture's workload clusters, from their kubeconfig

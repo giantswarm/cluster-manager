@@ -9,6 +9,7 @@ import (
 
 	"github.com/giantswarm/gitops-commit/layout"
 	gitopstarget "github.com/giantswarm/gitops-commit/target"
+	fluxtarget "github.com/giantswarm/gitops-commit/target/flux"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -71,10 +72,46 @@ func (s *Service) commitCreateCluster(ctx context.Context, dyn dynamic.Interface
 
 // clusterRemovals are the objects a merged cluster removal deletes where the
 // organization's Kustomization prunes: the cluster's Flux Kustomization
-// (namespace/name), and with it the cluster's release.
-func clusterRemovals(kustomization, ns, cluster string) []objectRef {
-	ksNamespace, ksName, _ := strings.Cut(kustomization, "/")
-	return append([]objectRef{{KustomizationGVR, ksNamespace, ksName}}, clusterRelease(ns, cluster)...)
+// (namespace/name) and, where its deletion garbage-collects, every object
+// its inventory lists. None when the Kustomization is gone. Read as the
+// caller.
+func clusterRemovals(ctx context.Context, dyn dynamic.Interface, kustomization string) ([]*unstructured.Unstructured, error) {
+	ns, name, _ := strings.Cut(kustomization, "/")
+	ks, err := dyn.Resource(KustomizationGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get Kustomization %s: %w", kustomization, err)
+	}
+	out := []*unstructured.Unstructured{ks}
+	if !collectsOnDelete(ks) {
+		return out, nil
+	}
+	inventory, err := fluxtarget.NewResolver(dyn).Inventory(ctx, ns, name)
+	if errors.Is(err, gitopstarget.ErrUnconfirmed) {
+		// No inventory recorded: the deletion has nothing to collect.
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return append(out, inventory...), nil
+}
+
+// collectsOnDelete reports whether deleting the Kustomization deletes what
+// it applied: kustomize-controller's spec.deletionPolicy, whose default
+// MirrorPrune follows spec.prune.
+func collectsOnDelete(ks *unstructured.Unstructured) bool {
+	policy, _, _ := unstructured.NestedString(ks.Object, "spec", "deletionPolicy")
+	switch policy {
+	case "Delete", "WaitForTermination":
+		return true
+	case "Orphan":
+		return false
+	}
+	prune, _, _ := unstructured.NestedBool(ks.Object, "spec", "prune")
+	return prune
 }
 
 // clusterRelease is what create_cluster lands for a cluster and
@@ -198,27 +235,19 @@ func (s *Service) commitDeleteCluster(ctx context.Context, dyn dynamic.Interface
 	if err != nil {
 		return err
 	}
-	deletes := backendRefs(s.cfg.ModelManagerNamespace, registered)
-	if built.Prune {
-		deletes = append(deletes, clusterRemovals(built.Kustomization, ns, in.Name)...)
-	}
-	removed, err := liveObjects(ctx, dyn, deletes)
+	removed, err := liveObjects(ctx, dyn, backendRefs(s.cfg.ModelManagerNamespace, registered))
 	if err != nil {
 		return err
 	}
-	if err := s.dryRunAsCaller(ctx, nil, removed); err != nil {
-		return err
-	}
-	if len(registered) > 0 {
-		plans, err := planDeletes(ctx, dyn, backendRefs(s.cfg.ModelManagerNamespace, registered))
+	if built.Prune {
+		merged, err := clusterRemovals(ctx, dyn, built.Kustomization)
 		if err != nil {
 			return err
 		}
-		td := newTeardown(ctx, dyn, in.DryRun, out, s.budget(ctx, start, 0))
-		if err := td.deleteAll(plans); err != nil {
-			return err
-		}
-		td.finish()
+		removed = append(removed, merged...)
+	}
+	if err := s.dryRunAsCaller(ctx, nil, removed); err != nil {
+		return err
 	}
 	if out.WithCluster, err = clusterReleases(ctx, dyn, ns, in.Name); err != nil {
 		return err
@@ -236,5 +265,25 @@ func (s *Service) commitDeleteCluster(ctx context.Context, dyn dynamic.Interface
 	}
 	out.Commit = res
 	out.NextStep = commitNextStep(plan, res, in.DryRun, "the removal", gh.Login, "then the live step commit.liveSteps names")
+	if len(registered) > 0 {
+		if err := s.removeBackends(ctx, dyn, registered, in.DryRun, out, start); err != nil {
+			return plan.undo(ctx, out, err)
+		}
+	}
+	return nil
+}
+
+// removeBackends deletes the cluster's backend registrations live, as the
+// teardown of delete_cluster in mode apply does.
+func (s *Service) removeBackends(ctx context.Context, dyn dynamic.Interface, registered []string, dryRun bool, out *WriteResult, start time.Time) error {
+	plans, err := planDeletes(ctx, dyn, backendRefs(s.cfg.ModelManagerNamespace, registered))
+	if err != nil {
+		return err
+	}
+	td := newTeardown(ctx, dyn, dryRun, out, s.budget(ctx, start, 0))
+	if err := td.deleteAll(plans); err != nil {
+		return err
+	}
+	td.finish()
 	return nil
 }

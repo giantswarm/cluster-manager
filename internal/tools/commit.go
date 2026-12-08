@@ -16,9 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/restmapper"
 	sigsyaml "sigs.k8s.io/yaml"
 
 	"github.com/giantswarm/cluster-manager/internal/compose"
@@ -286,7 +284,7 @@ func fileObject(obj *unstructured.Unstructured) *unstructured.Unstructured {
 }
 
 // dryRunAsCaller asks the cluster whether it accepts, from the caller, what
-// a commit-mode call changes (gitops-commit's dryrun.Check, DryRunAll, the
+// a commit-mode call changes (gitops-commit's dryrun.Checker, DryRunAll, the
 // call's clients): every object of write is server-side applied, every
 // object of remove deleted, so RBAC and admission decide as for the same
 // writes in mode apply. write carries the objects as they land: a file's as
@@ -300,11 +298,10 @@ func (s *Service) dryRunAsCaller(ctx context.Context, write, remove []*unstructu
 	if err != nil {
 		return err
 	}
-	// Prune makes dryrun.Check delete remove, which holds only deletions
-	// that take effect.
+	// Prune makes the check delete remove, which holds only deletions that
+	// take effect.
 	change := manifest.Change{Apply: write, Remove: remove, Prune: true}
-	mapper := restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(k.Discovery))
-	err = dryrun.Check(ctx, k.Dynamic, mapper, compose.ManagedBy, change)
+	err = dryrun.NewChecker(k.Dynamic, k.Discovery, compose.ManagedBy).Check(ctx, change)
 	if errors.Is(err, dryrun.ErrRefused) {
 		return &ErrRefused{Reason: err.Error() + ": commit mode opens the pull request only for a change the cluster accepts from you"}
 	}
@@ -326,6 +323,9 @@ type commitPlan struct {
 	*layout.Plan
 	target *CommitTarget
 	remote GitHubRemote
+	// opened is the pull request open opened; nil before, on a dry run and
+	// when nothing changes.
+	opened *gitforge.PullRequest
 }
 
 // readBase reads a file at the base branch; nil without error when absent.
@@ -389,6 +389,37 @@ func (p *commitPlan) open(ctx context.Context, gh *GitHubUserAccessToken, branch
 	if err != nil {
 		return nil, commitError(err)
 	}
+	p.opened = &prs[0]
 	out.PullRequest, out.Number = prs[0].URL, prs[0].Number
 	return out, nil
+}
+
+// undo answers err, the failure of a live write made after the pull request
+// opened: the pull request is closed and its branch deleted, so none stays
+// open for a change whose live part failed. The answer names the live writes
+// made before the failure, which stay.
+func (p *commitPlan) undo(ctx context.Context, out *WriteResult, err error) error {
+	if p.opened == nil {
+		return err
+	}
+	done := liveWritesDone(out)
+	if cerr := p.remote.Close(ctx, *p.opened, true); cerr != nil {
+		return fmt.Errorf("%w; pull request %s stays open: close it (%v)%s", err, p.opened.URL, cerr, done)
+	}
+	return fmt.Errorf("%w; pull request %s is closed and its branch deleted%s", err, p.opened.URL, done)
+}
+
+// liveWritesDone names the live writes out records as made, for undo.
+func liveWritesDone(out *WriteResult) string {
+	var made []string
+	for _, o := range out.Objects {
+		if o.Action == actionPending || o.Action == actionUnchanged {
+			continue
+		}
+		made = append(made, fmt.Sprintf("%s %s %s/%s", o.Action, o.Kind, o.Namespace, o.Name))
+	}
+	if len(made) == 0 {
+		return ""
+	}
+	return "; live writes made before the failure, which stay: " + strings.Join(made, ", ")
 }

@@ -509,9 +509,6 @@ func (s *Service) CreateNodePool(ctx context.Context, in CreateNodePoolInput) (*
 		if err := s.commitCreate(ctx, dyn, c, in, releases, backends, out, start, target.warmup); err != nil {
 			return nil, err
 		}
-		if err := retireSharedBackends(ctx, dyn, c.GetName(), backends, in.DryRun, out); err != nil {
-			return nil, err
-		}
 		logApplied(ctx, "create_node_pool", out, start, target.warmup)
 		return out, nil
 	}
@@ -802,6 +799,24 @@ func sharedBackendToRetire(ctx context.Context, dyn dynamic.Interface, ns, clust
 		return nil, err
 	}
 	return cm, nil
+}
+
+// sharedBackendsToRetire are the shared documents retireSharedBackends
+// removes for the backend documents written, each once.
+func sharedBackendsToRetire(ctx context.Context, dyn dynamic.Interface, cluster string, written []*unstructured.Unstructured) ([]*unstructured.Unstructured, error) {
+	var out []*unstructured.Unstructured
+	seen := map[string]bool{}
+	for _, doc := range written {
+		cm, err := sharedBackendToRetire(ctx, dyn, doc.GetNamespace(), cluster, doc.GetName())
+		if err != nil {
+			return nil, err
+		}
+		if cm != nil && !seen[cm.GetNamespace()] {
+			seen[cm.GetNamespace()] = true
+			out = append(out, cm)
+		}
+	}
+	return out, nil
 }
 
 // retireSharedBackends is retireSharedBackend for each backend document

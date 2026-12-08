@@ -47,7 +47,9 @@ func (pc *poolCommit) fileOf(kind, name string) string {
 // commitCreate lands create_node_pool's releases as the pull request: the
 // pool's (and, where composed, the operator's and the slice's) files, the
 // stale credentials file of a pool that no longer carries credentials
-// removed, the backend document written live.
+// removed. The backend document is written live once the pull request is
+// open, and the shared document it replaces retired; a live failure closes
+// the pull request.
 func (s *Service) commitCreate(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured, in CreateNodePoolInput, releases, live []*unstructured.Unstructured, out *WriteResult, start time.Time, warmup time.Duration) error {
 	pc, err := s.newPoolCommit(ctx, dyn, c)
 	if err != nil {
@@ -74,14 +76,15 @@ func (s *Service) commitCreate(ctx context.Context, dyn dynamic.Interface, c *un
 	if err != nil {
 		return err
 	}
-	if err := s.dryRunAsCaller(ctx, append(fileObjects(releases), live...), removed); err != nil {
+	retired, err := sharedBackendsToRetire(ctx, dyn, c.GetName(), live)
+	if err != nil {
+		return err
+	}
+	if err := s.dryRunAsCaller(ctx, append(fileObjects(releases), live...), append(removed, retired...)); err != nil {
 		return err
 	}
 	for _, obj := range releases {
 		out.Manifests = append(out.Manifests, redacted(obj))
-	}
-	if err := applyAll(ctx, dyn, live, in.DryRun, out, s.budget(ctx, start, warmup)); err != nil {
-		return err
 	}
 	title := fmt.Sprintf("feat(%s): add GPU node pool %s", c.GetName(), in.Pool.Name)
 	body := pc.body(fmt.Sprintf("Adds the GPU node pool `%s` to the cluster `%s/%s`", in.Pool.Name, c.GetNamespace(), c.GetName()), "create_node_pool", plan, releases)
@@ -91,13 +94,21 @@ func (s *Service) commitCreate(ctx context.Context, dyn dynamic.Interface, c *un
 	}
 	out.Commit = res
 	out.NextStep = pc.nextStep(plan, res, in.DryRun, "the pool")
+	if err := applyAll(ctx, dyn, live, in.DryRun, out, s.budget(ctx, start, warmup)); err != nil {
+		return plan.undo(ctx, out, err)
+	}
+	if err := retireSharedBackends(ctx, dyn, c.GetName(), live, in.DryRun, out); err != nil {
+		return plan.undo(ctx, out, err)
+	}
 	return nil
 }
 
 // commitDelete opens delete_node_pool's removal pull request: the files of
-// every release the live removal would delete (removalTargets), the backend
-// document re-written or removed live. A pool that is not in the repository
-// was landed in apply mode and is removed in apply mode.
+// every release the live removal would delete (removalTargets). Once it is
+// open, the backend document is re-written or removed live and the other
+// live targets deleted; a live failure closes the pull request. A pool that
+// is not in the repository was landed in apply mode and is removed in apply
+// mode.
 func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured, in DeleteNodePoolInput, targets []objectRef, backend *applyPlan, last bool, out *WriteResult, start time.Time, warmup time.Duration) error {
 	pc, err := s.newPoolCommit(ctx, dyn, c)
 	if err != nil {
@@ -149,24 +160,6 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 	if err := s.dryRunAsCaller(ctx, write, removed); err != nil {
 		return err
 	}
-	if backend != nil {
-		out.Backend = registration(backend.obj, "")
-		if err := applyAll(ctx, dyn, []*unstructured.Unstructured{backend.obj}, in.DryRun, out, s.budget(ctx, start, warmup)); err != nil {
-			return err
-		}
-		if err := retireSharedBackend(ctx, dyn, backend.obj.GetNamespace(), c.GetName(), backend.obj.GetName(), in.DryRun, out); err != nil {
-			return err
-		}
-	}
-	for _, t := range liveTargets {
-		act, err := deleteIfOwned(ctx, dyn, t.gvr, t.ns, t.name, in.DryRun)
-		if err != nil {
-			return err
-		}
-		if act != nil {
-			out.Objects = append(out.Objects, *act)
-		}
-	}
 	what := fmt.Sprintf("Removes the GPU node pool `%s` from the cluster `%s/%s`", in.Name, c.GetNamespace(), c.GetName())
 	if last {
 		what += ", its last pool: the GPU operator and the serving layer cluster-manager composed go with it"
@@ -183,6 +176,34 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 	}
 	out.Commit = res
 	out.NextStep = pc.nextStep(plan, res, in.DryRun, "the removal")
+	if err := s.deletePoolLive(ctx, dyn, c, backend, liveTargets, in.DryRun, out, s.budget(ctx, start, warmup)); err != nil {
+		return plan.undo(ctx, out, err)
+	}
+	return nil
+}
+
+// deletePoolLive makes delete_node_pool's live writes in commit mode: the
+// backend document re-written or removed, the shared document it replaces
+// retired, and the live targets deleted.
+func (s *Service) deletePoolLive(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured, backend *applyPlan, liveTargets []objectRef, dryRun bool, out *WriteResult, budget time.Time) error {
+	if backend != nil {
+		out.Backend = registration(backend.obj, "")
+		if err := applyAll(ctx, dyn, []*unstructured.Unstructured{backend.obj}, dryRun, out, budget); err != nil {
+			return err
+		}
+		if err := retireSharedBackend(ctx, dyn, backend.obj.GetNamespace(), c.GetName(), backend.obj.GetName(), dryRun, out); err != nil {
+			return err
+		}
+	}
+	for _, t := range liveTargets {
+		act, err := deleteIfOwned(ctx, dyn, t.gvr, t.ns, t.name, dryRun)
+		if err != nil {
+			return err
+		}
+		if act != nil {
+			out.Objects = append(out.Objects, *act)
+		}
+	}
 	return nil
 }
 
