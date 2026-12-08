@@ -7,6 +7,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/discovery"
 	discoveryfake "k8s.io/client-go/discovery/fake"
 	"k8s.io/client-go/dynamic"
@@ -148,7 +150,45 @@ func newFake(t *testing.T, fixture string, absent ...schema.GroupVersionResource
 			return true, nil, apierrors.NewNotFound(gvr.GroupResource(), "")
 		})
 	}
+	dyn.PrependReactor("patch", "*", answerDryRunApply)
+	dyn.PrependReactor("delete", "*", answerDryRunDelete)
 	return dyn
+}
+
+// answerDryRunApply answers a server-side apply with DryRunAll as the
+// apiserver does: the applied object, nothing persisted.
+func answerDryRunApply(action k8stesting.Action) (bool, runtime.Object, error) {
+	patch, ok := action.(k8stesting.PatchActionImpl)
+	if !ok || patch.PatchType != types.ApplyPatchType || !slices.Contains(patch.PatchOptions.DryRun, metav1.DryRunAll) {
+		return false, nil, nil
+	}
+	obj := &unstructured.Unstructured{}
+	if err := obj.UnmarshalJSON(patch.Patch); err != nil {
+		return true, nil, err
+	}
+	return true, obj, nil
+}
+
+// answerDryRunDelete answers a delete with DryRunAll as the apiserver does:
+// nothing removed.
+func answerDryRunDelete(action k8stesting.Action) (bool, runtime.Object, error) {
+	del, ok := action.(k8stesting.DeleteActionImpl)
+	if !ok || !slices.Contains(del.DeleteOptions.DryRun, metav1.DryRunAll) {
+		return false, nil, nil
+	}
+	return true, nil, nil
+}
+
+// forbidAsCaller makes dyn refuse the caller's dry-run writes (verb "patch"
+// for an apply, "delete" for a prune) of resource, as RBAC refuses a person
+// without that verb there.
+func forbidAsCaller(t *testing.T, dyn dynamic.Interface, verb string, gvr schema.GroupVersionResource) {
+	t.Helper()
+	fake, ok := dyn.(*dynamicfake.FakeDynamicClient)
+	require.True(t, ok, "a fake dynamic client")
+	fake.PrependReactor(verb, gvr.Resource, func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(gvr.GroupResource(), "", errors.New("the caller may not "+verb+" "+gvr.Resource))
+	})
 }
 
 // The apiservers of the fixture's workload clusters, from their kubeconfig
@@ -303,13 +343,31 @@ func (l *lab) service(cfg Config, opts ...Option) *Service {
 // components).
 func fakeDiscovery(clusterAPI bool) discovery.DiscoveryInterface {
 	d := &discoveryfake.FakeDiscovery{Fake: &k8stesting.Fake{}}
-	if clusterAPI {
-		d.Resources = []*metav1.APIResourceList{{
-			GroupVersion: ClusterGVR.GroupVersion().String(),
-			APIResources: []metav1.APIResource{{Name: ClusterGVR.Resource, Kind: "Cluster", Namespaced: true}},
-		}}
+	byGroupVersion := map[string]*metav1.APIResourceList{}
+	for gvr, list := range listKinds {
+		if gvr.Group == ClusterAPIGroup && !clusterAPI {
+			continue
+		}
+		gv := gvr.GroupVersion().String()
+		if byGroupVersion[gv] == nil {
+			byGroupVersion[gv] = &metav1.APIResourceList{GroupVersion: gv}
+			d.Resources = append(d.Resources, byGroupVersion[gv])
+		}
+		byGroupVersion[gv].APIResources = append(byGroupVersion[gv].APIResources, metav1.APIResource{
+			Name: gvr.Resource, Kind: strings.TrimSuffix(list, "List"), Namespaced: !clusterScoped[gvr],
+		})
 	}
 	return d
+}
+
+// clusterScoped are the resources of listKinds that no namespace holds.
+var clusterScoped = map[schema.GroupVersionResource]bool{
+	detect.NodesGVR:             true,
+	detect.ClusterPolicyGVR:     true,
+	detect.MutatingWebhookGVR:   true,
+	detect.ValidatingWebhookGVR: true,
+	detect.ClusterIssuerGVR:     true,
+	gatewayClassGVR:             true,
 }
 
 // assertGolden compares v's JSON with testdata/<name>.golden.json; -update

@@ -31,6 +31,9 @@ func (s *Service) commitCreateCluster(ctx context.Context, dyn dynamic.Interface
 	if err != nil {
 		return err
 	}
+	if err := s.checkAsCaller(ctx, objs, nil, false); err != nil {
+		return err
+	}
 	files, err := releaseFiles(place.Directory(), objs)
 	if err != nil {
 		return err
@@ -144,6 +147,11 @@ func (s *Service) commitDeleteCluster(ctx context.Context, dyn dynamic.Interface
 	}
 	if !built.Changed() {
 		return &ErrRefused{Reason: fmt.Sprintf("cluster %s is not in %s (no %s on %s): it was landed in mode apply — remove it with mode apply", in.Name, place.Repository, place.KustomizationPath(), place.Branch)}
+	}
+	if hr != nil {
+		if err := s.checkAsCaller(ctx, nil, []*unstructured.Unstructured{hr}, built.Prune); err != nil {
+			return err
+		}
 	}
 	plan := &commitPlan{Plan: built.Plan, target: &CommitTarget{
 		Repository: place.Repository.String(), Branch: place.Branch, Path: place.Directory().Path(),

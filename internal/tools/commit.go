@@ -7,15 +7,21 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/giantswarm/gitops-commit/dryrun"
 	gitforge "github.com/giantswarm/gitops-commit/forge"
 	"github.com/giantswarm/gitops-commit/layout"
+	"github.com/giantswarm/gitops-commit/manifest"
 	"github.com/giantswarm/gitops-commit/provenance"
 	gitopstarget "github.com/giantswarm/gitops-commit/target"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/restmapper"
 	sigsyaml "sigs.k8s.io/yaml"
+
+	"github.com/giantswarm/cluster-manager/internal/compose"
 )
 
 const (
@@ -253,8 +259,7 @@ func releaseFiles(dir layout.Directory, objs []*unstructured.Unstructured) (map[
 	docs := map[string][][]byte{}
 	var order []string
 	for _, obj := range objs {
-		obj = obj.DeepCopy()
-		obj.SetOwnerReferences(nil)
+		obj = fileObject(obj)
 		p := dir.ObjectFile(obj.GetKind(), obj.GetName())
 		raw, err := sigsyaml.Marshal(obj.Object)
 		if err != nil {
@@ -270,6 +275,38 @@ func releaseFiles(dir layout.Directory, objs []*unstructured.Unstructured) (map[
 		files[p] = bytes.Join(docs[p], []byte("---\n"))
 	}
 	return files, nil
+}
+
+// fileObject is obj as its file in git carries it: without the
+// ownerReferences apply mode sets to the live Cluster.
+func fileObject(obj *unstructured.Unstructured) *unstructured.Unstructured {
+	obj = obj.DeepCopy()
+	obj.SetOwnerReferences(nil)
+	return obj
+}
+
+// checkAsCaller asks the cluster whether it accepts the commit's change from
+// the caller (gitops-commit's dry run): every object written is applied, and
+// every object removed is deleted when the Kustomization prunes, with
+// DryRunAll and the call's clients, so RBAC and admission decide as for a
+// write in mode apply. It runs before any live write and before the pull
+// request; a refusal is an *ErrRefused naming each refused object.
+func (s *Service) checkAsCaller(ctx context.Context, write, remove []*unstructured.Unstructured, prune bool) error {
+	k, err := s.clients(ctx)
+	if err != nil {
+		return err
+	}
+	change := manifest.Change{Prune: prune}
+	for _, obj := range write {
+		change.Apply = append(change.Apply, fileObject(obj))
+	}
+	change.Remove = remove
+	mapper := restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(k.Discovery))
+	err = dryrun.Check(ctx, k.Dynamic, mapper, compose.ManagedBy, change)
+	if errors.Is(err, dryrun.ErrRefused) {
+		return &ErrRefused{Reason: err.Error() + ": commit mode opens the pull request only for a change the cluster accepts from you"}
+	}
+	return err
 }
 
 // commitPlan is the change set of one write (gitops-commit's layout) with

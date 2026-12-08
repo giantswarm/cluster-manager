@@ -3,9 +3,12 @@ package tools
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
 
@@ -63,6 +66,9 @@ func (s *Service) commitCreate(ctx context.Context, dyn dynamic.Interface, c *un
 	if err != nil {
 		return err
 	}
+	if err := s.checkAsCaller(ctx, append(slices.Clone(releases), live...), nil, false); err != nil {
+		return err
+	}
 	for _, obj := range releases {
 		out.Manifests = append(out.Manifests, redacted(obj))
 	}
@@ -97,19 +103,32 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 		return &ErrRefused{Reason: fmt.Sprintf("node pool %s is not in %s (no %s on %s): it was landed in mode apply — remove it with mode apply", in.Name, pc.loc.Repository, poolFile, pc.loc.Branch)}
 	}
 	var remove []string
-	var liveTargets []objectRef
+	var fileTargets, liveTargets []objectRef
 	for _, t := range targets {
 		switch t.gvr {
 		case HelmReleaseGVR, compose.OCIRepositoryGVR:
 			remove = append(remove, pc.fileOf("HelmRelease", t.name))
+			fileTargets = append(fileTargets, t)
 		case compose.SecretGVR:
 			remove = append(remove, pc.fileOf("Secret", t.name))
+			fileTargets = append(fileTargets, t)
 		default:
 			liveTargets = append(liveTargets, t)
 		}
 	}
 	plan, err := planCommit(ctx, pc.remote, pc.loc, nil, dedupe(remove))
 	if err != nil {
+		return err
+	}
+	removed, err := liveObjects(ctx, dyn, fileTargets)
+	if err != nil {
+		return err
+	}
+	var write []*unstructured.Unstructured
+	if backend != nil {
+		write = append(write, backend.obj)
+	}
+	if err := s.checkAsCaller(ctx, write, removed, pc.loc.prune); err != nil {
 		return err
 	}
 	if backend != nil {
@@ -218,4 +237,21 @@ func dedupe(list []string) []string {
 		}
 	}
 	return out
+}
+
+// liveObjects reads the objects refs name, as the caller; one that is gone
+// is left out.
+func liveObjects(ctx context.Context, dyn dynamic.Interface, refs []objectRef) ([]*unstructured.Unstructured, error) {
+	var out []*unstructured.Unstructured
+	for _, r := range refs {
+		obj, err := dyn.Resource(r.gvr).Namespace(r.ns).Get(ctx, r.name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("get %s %s/%s: %w", r.gvr.Resource, r.ns, r.name, err)
+		}
+		out = append(out, obj)
+	}
+	return out, nil
 }
