@@ -21,3 +21,22 @@ when the Kustomization they name lists the object in its `status.inventory`
 
 The tools take no repository, branch or path: the target is always the one that the inventory
 confirms.
+
+## Only what the cluster accepts from you
+
+Before it writes anything, live or in the pull request, commit mode asks the installation whether
+it accepts the change from you: a server-side dry run (`dryRun=All`) with your Kubernetes identity,
+through gitops-commit's `dryrun.Checker`, so RBAC and admission decide as for the same write in mode
+apply. Flux applies the merge with its own service account; the dry run keeps that from doing for
+you what Kubernetes would refuse you.
+
+| Tool | Dry-run applied | Dry-run deleted |
+|------|-----------------|-----------------|
+| `create_cluster` | the cluster's objects and its own Flux Kustomization | — |
+| `delete_cluster` | — | the backend registrations; where the organization's Kustomization prunes, also the cluster's Flux Kustomization and, unless its `spec.deletionPolicy` orphans them, every object its inventory lists |
+| `create_node_pool` | the releases and the backend registration | the shared backend registration it retires; where the Kustomization prunes, the stale values Secret the pull request removes |
+| `delete_node_pool` | the backend registration | the objects removed live and the shared backend registration it retires; where the Kustomization prunes, also the releases the pull request removes |
+
+A refusal names each refused object; nothing is written and no pull request is opened. Where the
+Kustomization does not prune, the merge deletes nothing: mode apply checks the deletion when it
+makes it.

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giantswarm/gitops-commit/manifest"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
 
@@ -56,11 +57,25 @@ func (s *Service) commitCreate(ctx context.Context, dyn dynamic.Interface, c *un
 		return err
 	}
 	var remove []string
-	if stale := pc.fileOf("Secret", compose.ValuesSecretName(c.GetName(), in.Pool.Name)); files[stale] == nil {
+	secret := compose.ValuesSecretName(c.GetName(), in.Pool.Name)
+	if stale := pc.fileOf("Secret", secret); files[stale] == nil {
 		remove = append(remove, stale)
 	}
 	plan, err := planCommit(ctx, pc.remote, pc.loc, files, remove)
 	if err != nil {
+		return err
+	}
+	merge := manifest.Change{Apply: fileObjects(releases), Prune: pc.loc.prune}
+	if merge.Prune && len(remove) > 0 {
+		if merge.Remove, err = liveObjects(ctx, dyn, []objectRef{{compose.SecretGVR, c.GetNamespace(), secret}}); err != nil {
+			return err
+		}
+	}
+	retired, err := sharedBackendsToRetire(ctx, dyn, c.GetName(), live)
+	if err != nil {
+		return err
+	}
+	if err := s.dryRunAsCaller(ctx, merge, live, retired); err != nil {
 		return err
 	}
 	for _, obj := range releases {
@@ -97,7 +112,7 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 		return &ErrRefused{Reason: fmt.Sprintf("node pool %s is not in %s (no %s on %s): it was landed in mode apply — remove it with mode apply", in.Name, pc.loc.Repository, poolFile, pc.loc.Branch)}
 	}
 	var remove []string
-	var liveTargets []objectRef
+	var pruned, liveTargets []objectRef
 	for _, t := range targets {
 		switch t.gvr {
 		case HelmReleaseGVR, compose.OCIRepositoryGVR:
@@ -106,10 +121,36 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 			remove = append(remove, pc.fileOf("Secret", t.name))
 		default:
 			liveTargets = append(liveTargets, t)
+			continue
 		}
+		pruned = append(pruned, t)
 	}
 	plan, err := planCommit(ctx, pc.remote, pc.loc, nil, dedupe(remove))
 	if err != nil {
+		return err
+	}
+	merge := manifest.Change{Prune: pc.loc.prune}
+	if merge.Prune {
+		if merge.Remove, err = liveObjects(ctx, dyn, pruned); err != nil {
+			return err
+		}
+	}
+	liveDelete, err := liveObjects(ctx, dyn, liveTargets)
+	if err != nil {
+		return err
+	}
+	var liveApply []*unstructured.Unstructured
+	if backend != nil {
+		liveApply = append(liveApply, backend.obj)
+		shared, err := sharedBackendToRetire(ctx, dyn, backend.obj.GetNamespace(), c.GetName(), backend.obj.GetName())
+		if err != nil {
+			return err
+		}
+		if shared != nil {
+			liveDelete = append(liveDelete, shared)
+		}
+	}
+	if err := s.dryRunAsCaller(ctx, merge, liveApply, liveDelete); err != nil {
 		return err
 	}
 	if backend != nil {
@@ -218,4 +259,20 @@ func dedupe(list []string) []string {
 		}
 	}
 	return out
+}
+
+// liveObjects reads the objects refs name, as the caller; one that is gone
+// is left out.
+func liveObjects(ctx context.Context, dyn dynamic.Interface, refs []objectRef) ([]*unstructured.Unstructured, error) {
+	var out []*unstructured.Unstructured
+	for _, r := range refs {
+		obj, err := getOptional(ctx, dyn, r.gvr, r.ns, r.name)
+		if err != nil {
+			return nil, err
+		}
+		if obj != nil {
+			out = append(out, obj)
+		}
+	}
+	return out, nil
 }

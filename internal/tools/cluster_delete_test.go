@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -40,7 +41,10 @@ func recordDeletes(t *testing.T, l *lab) *deleteLog {
 	t.Helper()
 	log := &deleteLog{}
 	fakeInstallation(t, l).PrependReactor("delete", "*", func(a k8stesting.Action) (bool, runtime.Object, error) {
-		del, _ := a.(k8stesting.DeleteAction)
+		del, _ := a.(k8stesting.DeleteActionImpl)
+		if slices.Contains(del.DeleteOptions.DryRun, metav1.DryRunAll) {
+			return false, nil, nil
+		}
 		log.mu.Lock()
 		log.deletes = append(log.deletes, del.GetResource().Resource+" "+del.GetNamespace()+"/"+del.GetName())
 		log.mu.Unlock()

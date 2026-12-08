@@ -773,11 +773,11 @@ func (s *Service) backendDocument(t target, pools map[string][]compose.InstanceS
 // the write was cut short (out.Partial): the shared document stays until the
 // re-run lands its replacement.
 func retireSharedBackend(ctx context.Context, dyn dynamic.Interface, ns, cluster, written string, dryRun bool, out *WriteResult) error {
-	if written == sharedBackendConfigMap || out.Partial {
+	if out.Partial {
 		return nil
 	}
-	cm, err := existingBackend(ctx, dyn, ns, sharedBackendConfigMap)
-	if err != nil || !registeredFor(cm, cluster) {
+	cm, err := sharedBackendToRetire(ctx, dyn, ns, cluster, written)
+	if err != nil || cm == nil {
 		return err
 	}
 	act, err := deleteIfOwned(ctx, dyn, compose.ConfigMapGVR, ns, sharedBackendConfigMap, dryRun)
@@ -788,6 +788,38 @@ func retireSharedBackend(ctx context.Context, dyn dynamic.Interface, ns, cluster
 		out.Objects = append(out.Objects, *act)
 	}
 	return nil
+}
+
+// sharedBackendToRetire is the shared `kserve` document retireSharedBackend
+// removes once the cluster's own document (written) replaced it; nil when
+// there is none to remove.
+func sharedBackendToRetire(ctx context.Context, dyn dynamic.Interface, ns, cluster, written string) (*unstructured.Unstructured, error) {
+	if written == sharedBackendConfigMap {
+		return nil, nil
+	}
+	cm, err := existingBackend(ctx, dyn, ns, sharedBackendConfigMap)
+	if err != nil || !registeredFor(cm, cluster) {
+		return nil, err
+	}
+	return cm, nil
+}
+
+// sharedBackendsToRetire are the shared documents retireSharedBackends
+// removes for the backend documents written, each once.
+func sharedBackendsToRetire(ctx context.Context, dyn dynamic.Interface, cluster string, written []*unstructured.Unstructured) ([]*unstructured.Unstructured, error) {
+	var out []*unstructured.Unstructured
+	seen := map[string]bool{}
+	for _, doc := range written {
+		cm, err := sharedBackendToRetire(ctx, dyn, doc.GetNamespace(), cluster, doc.GetName())
+		if err != nil {
+			return nil, err
+		}
+		if cm != nil && !seen[cm.GetNamespace()] {
+			seen[cm.GetNamespace()] = true
+			out = append(out, cm)
+		}
+	}
+	return out, nil
 }
 
 // retireSharedBackends is retireSharedBackend for each backend document

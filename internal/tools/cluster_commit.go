@@ -8,11 +8,14 @@ import (
 	"time"
 
 	"github.com/giantswarm/gitops-commit/layout"
+	"github.com/giantswarm/gitops-commit/manifest"
 	gitopstarget "github.com/giantswarm/gitops-commit/target"
+	fluxtarget "github.com/giantswarm/gitops-commit/target/flux"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
+	sigsyaml "sigs.k8s.io/yaml"
 
 	"github.com/giantswarm/cluster-manager/internal/compose"
 )
@@ -39,6 +42,17 @@ func (s *Service) commitCreateCluster(ctx context.Context, dyn dynamic.Interface
 	if err != nil {
 		return clusterLayoutError(err)
 	}
+	write := fileObjects(objs)
+	ks, err := plannedObject(built.Plan, place.KustomizationPath())
+	if err != nil {
+		return err
+	}
+	if ks != nil {
+		write = append(write, ks)
+	}
+	if err := s.dryRunAsCaller(ctx, manifest.Change{Apply: write}, nil, nil); err != nil {
+		return err
+	}
 	plan := &commitPlan{Plan: built.Plan, target: &CommitTarget{
 		Repository: place.Repository.String(), Branch: place.Branch, Path: place.Directory().Path(),
 		Kustomization: place.Owner.Namespace + "/" + place.Owner.Name, Prune: built.Prune,
@@ -55,6 +69,67 @@ func (s *Service) commitCreateCluster(ctx context.Context, dyn dynamic.Interface
 	out.Commit = res
 	out.NextStep = commitNextStep(plan, res, dryRun, "the cluster", gh.Login, fmt.Sprintf("Flux Kustomization %s applies the cluster's Kustomization %s, which creates the cluster within its interval, and list_clusters shows it — create_node_pool in mode commit then writes its pools under %s/%s/", plan.target.Kustomization, built.Kustomization, plan.target.Path, CommitDirectory))
 	return nil
+}
+
+// clusterRemovals are the objects a merged cluster removal deletes where the
+// organization's Kustomization prunes: the cluster's Flux Kustomization
+// (namespace/name) and, where its deletion garbage-collects, every object
+// its inventory lists. None when the Kustomization is gone. Read as the
+// caller.
+func clusterRemovals(ctx context.Context, dyn dynamic.Interface, kustomization string) ([]*unstructured.Unstructured, error) {
+	ns, name, _ := strings.Cut(kustomization, "/")
+	ks, err := dyn.Resource(KustomizationGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get Kustomization %s: %w", kustomization, err)
+	}
+	out := []*unstructured.Unstructured{ks}
+	if !collectsOnDelete(ks) {
+		return out, nil
+	}
+	inventory, err := fluxtarget.NewResolver(dyn).Inventory(ctx, ns, name)
+	if errors.Is(err, gitopstarget.ErrUnconfirmed) {
+		// No inventory recorded: the deletion has nothing to collect.
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return append(out, inventory...), nil
+}
+
+// collectsOnDelete reports whether deleting the Kustomization deletes what
+// it applied, by spec.deletionPolicy as kustomize-controller's finalizer
+// reads it (finalizerShouldDeleteResources): Delete and WaitForTermination
+// delete, Orphan keeps, the default MirrorPrune follows spec.prune. Unlike
+// the finalizer it ignores spec.suspend: a Kustomization suspended at the
+// check can be resumed before the merge.
+func collectsOnDelete(ks *unstructured.Unstructured) bool {
+	policy, _, _ := unstructured.NestedString(ks.Object, "spec", "deletionPolicy")
+	switch policy {
+	case "Delete", "WaitForTermination":
+		return true
+	case "Orphan":
+		return false
+	}
+	prune, _, _ := unstructured.NestedBool(ks.Object, "spec", "prune")
+	return prune
+}
+
+// plannedObject is the object of the plan's file p as the merge writes it;
+// nil when the plan leaves p unchanged.
+func plannedObject(plan *layout.Plan, p string) (*unstructured.Unstructured, error) {
+	raw := plan.Change().Files[p]
+	if raw == nil {
+		return nil, nil
+	}
+	obj := &unstructured.Unstructured{}
+	if err := sigsyaml.Unmarshal(raw, &obj.Object); err != nil {
+		return nil, fmt.Errorf("read %s of the plan: %w", p, err)
+	}
+	return obj, nil
 }
 
 // errOrganizationNotFromGit is an Organization no Flux Kustomization
@@ -151,6 +226,19 @@ func (s *Service) commitDeleteCluster(ctx context.Context, dyn dynamic.Interface
 	}, remote: remote}
 	registered, err := backendsOf(ctx, dyn, s.cfg.ModelManagerNamespace, in.Name)
 	if err != nil {
+		return err
+	}
+	backends, err := liveObjects(ctx, dyn, backendRefs(s.cfg.ModelManagerNamespace, registered))
+	if err != nil {
+		return err
+	}
+	merge := manifest.Change{Prune: built.Prune}
+	if merge.Prune {
+		if merge.Remove, err = clusterRemovals(ctx, dyn, built.Kustomization); err != nil {
+			return err
+		}
+	}
+	if err := s.dryRunAsCaller(ctx, merge, nil, backends); err != nil {
 		return err
 	}
 	if len(registered) > 0 {

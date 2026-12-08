@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/giantswarm/gitops-commit/dryrun"
 	gitforge "github.com/giantswarm/gitops-commit/forge"
 	"github.com/giantswarm/gitops-commit/layout"
+	"github.com/giantswarm/gitops-commit/manifest"
 	"github.com/giantswarm/gitops-commit/provenance"
 	gitopstarget "github.com/giantswarm/gitops-commit/target"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -16,6 +18,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	sigsyaml "sigs.k8s.io/yaml"
+
+	"github.com/giantswarm/cluster-manager/internal/compose"
 )
 
 const (
@@ -253,8 +257,7 @@ func releaseFiles(dir layout.Directory, objs []*unstructured.Unstructured) (map[
 	docs := map[string][][]byte{}
 	var order []string
 	for _, obj := range objs {
-		obj = obj.DeepCopy()
-		obj.SetOwnerReferences(nil)
+		obj = fileObject(obj)
 		p := dir.ObjectFile(obj.GetKind(), obj.GetName())
 		raw, err := sigsyaml.Marshal(obj.Object)
 		if err != nil {
@@ -270,6 +273,48 @@ func releaseFiles(dir layout.Directory, objs []*unstructured.Unstructured) (map[
 		files[p] = bytes.Join(docs[p], []byte("---\n"))
 	}
 	return files, nil
+}
+
+// fileObject is obj as its file in git carries it: without the
+// ownerReferences apply mode sets to the live Cluster.
+func fileObject(obj *unstructured.Unstructured) *unstructured.Unstructured {
+	obj = obj.DeepCopy()
+	obj.SetOwnerReferences(nil)
+	return obj
+}
+
+// dryRunAsCaller asks the cluster whether it accepts, from the caller, what
+// a commit-mode call changes, with gitops-commit's dryrun.Checker (dryRun=All)
+// and the call's clients, so RBAC and admission decide as for the same writes
+// in mode apply: merge is what Flux applies after the merge (Apply, the
+// objects as their files carry them) and deletes where the Kustomization
+// prunes (Remove, Prune); liveApply and liveDelete are what the call writes
+// and deletes itself, deletes that always take effect. It runs before any
+// write and before the pull request; a refusal is an *ErrRefused naming each
+// refused object.
+func (s *Service) dryRunAsCaller(ctx context.Context, merge manifest.Change, liveApply, liveDelete []*unstructured.Unstructured) error {
+	k, err := s.clients(ctx)
+	if err != nil {
+		return err
+	}
+	change := manifest.Change{Apply: append(merge.Apply, liveApply...), Remove: liveDelete, Prune: true}
+	if merge.Prune {
+		change.Remove = append(merge.Remove, liveDelete...)
+	}
+	err = dryrun.NewChecker(k.Dynamic, k.Discovery, compose.ManagedBy).Check(ctx, change)
+	if errors.Is(err, dryrun.ErrRefused) {
+		return &ErrRefused{Reason: err.Error() + ": commit mode opens the pull request only for a change the cluster accepts from you"}
+	}
+	return err
+}
+
+// fileObjects are objs as their files carry them (fileObject).
+func fileObjects(objs []*unstructured.Unstructured) []*unstructured.Unstructured {
+	out := make([]*unstructured.Unstructured, 0, len(objs))
+	for _, obj := range objs {
+		out = append(out, fileObject(obj))
+	}
+	return out
 }
 
 // commitPlan is the change set of one write (gitops-commit's layout) with

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/giantswarm/gitops-commit/dryrun/dryruntest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/dns/dnsmessage"
@@ -89,6 +90,7 @@ var listKinds = map[schema.GroupVersionResource]string{
 	ClusterGVR:                      "ClusterList",
 	MachinePoolGVR:                  "MachinePoolList",
 	HelmReleaseGVR:                  "HelmReleaseList",
+	KustomizationGVR:                "KustomizationList",
 	ReleaseGVR:                      "ReleaseList",
 	compose.OCIRepositoryGVR:        "OCIRepositoryList",
 	compose.SecretGVR:               "SecretList",
@@ -148,7 +150,18 @@ func newFake(t *testing.T, fixture string, absent ...schema.GroupVersionResource
 			return true, nil, apierrors.NewNotFound(gvr.GroupResource(), "")
 		})
 	}
+	dryruntest.Answer(dyn)
 	return dyn
+}
+
+// forbidAsCaller makes dyn refuse the caller's dry-run writes (verb "patch"
+// for an apply, "delete" for a prune) of resource, as RBAC refuses a person
+// without that verb there.
+func forbidAsCaller(t *testing.T, dyn dynamic.Interface, verb string, gvr schema.GroupVersionResource) {
+	t.Helper()
+	fake, ok := dyn.(*dynamicfake.FakeDynamicClient)
+	require.True(t, ok, "a fake dynamic client")
+	dryruntest.Refuse(fake, verb, gvr)
 }
 
 // The apiservers of the fixture's workload clusters, from their kubeconfig
@@ -303,13 +316,31 @@ func (l *lab) service(cfg Config, opts ...Option) *Service {
 // components).
 func fakeDiscovery(clusterAPI bool) discovery.DiscoveryInterface {
 	d := &discoveryfake.FakeDiscovery{Fake: &k8stesting.Fake{}}
-	if clusterAPI {
-		d.Resources = []*metav1.APIResourceList{{
-			GroupVersion: ClusterGVR.GroupVersion().String(),
-			APIResources: []metav1.APIResource{{Name: ClusterGVR.Resource, Kind: "Cluster", Namespaced: true}},
-		}}
+	byGroupVersion := map[string]*metav1.APIResourceList{}
+	for gvr, list := range listKinds {
+		if gvr.Group == ClusterAPIGroup && !clusterAPI {
+			continue
+		}
+		gv := gvr.GroupVersion().String()
+		if byGroupVersion[gv] == nil {
+			byGroupVersion[gv] = &metav1.APIResourceList{GroupVersion: gv}
+			d.Resources = append(d.Resources, byGroupVersion[gv])
+		}
+		byGroupVersion[gv].APIResources = append(byGroupVersion[gv].APIResources, metav1.APIResource{
+			Name: gvr.Resource, Kind: strings.TrimSuffix(list, "List"), Namespaced: !clusterScoped[gvr],
+		})
 	}
 	return d
+}
+
+// clusterScoped are the resources of listKinds that no namespace holds.
+var clusterScoped = map[schema.GroupVersionResource]bool{
+	detect.NodesGVR:             true,
+	detect.ClusterPolicyGVR:     true,
+	detect.MutatingWebhookGVR:   true,
+	detect.ValidatingWebhookGVR: true,
+	detect.ClusterIssuerGVR:     true,
+	gatewayClassGVR:             true,
 }
 
 // assertGolden compares v's JSON with testdata/<name>.golden.json; -update

@@ -256,14 +256,7 @@ func TestDeleteClusterAppliesAMergedRemoval(t *testing.T) {
 	hr.SetLabels(labels)
 	_, err = res.Update(ctx, hr, metav1.UpdateOptions{})
 	require.NoError(t, err)
-	ks := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization",
-		"metadata": map[string]any{"name": "gazelle-clusters-dev01", "namespace": "default", "labels": map[string]any{labelKustomizeName: "gazelle-gitops", labelKustomizeNamespace: "default"}},
-		"spec":     map[string]any{"path": "./" + dev01Dir, "prune": true},
-		"status":   map[string]any{"inventory": map[string]any{"entries": []any{map[string]any{"id": "org-acme_dev01_helm.toolkit.fluxcd.io_HelmRelease", "v": "v2"}}}},
-	}}
-	_, err = l.installation.Resource(KustomizationGVR).Namespace("default").Create(ctx, ks, metav1.CreateOptions{})
-	require.NoError(t, err)
+	addDev01Kustomization(t, l)
 
 	setInventory(t, l, "gazelle-gitops", "default_gazelle-clusters-dev01_kustomize.toolkit.fluxcd.io_Kustomization")
 	_, err = svc.DeleteCluster(ctx, dev01Delete())
@@ -275,6 +268,20 @@ func TestDeleteClusterAppliesAMergedRemoval(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"configmaps agent-platform/model-backend-kserve-dev01", "kustomizations default/gazelle-clusters-dev01"}, log.seen())
 	assert.Contains(t, got.WithCluster, "org-acme/dev01-gpu")
+}
+
+// addDev01Kustomization adds dev01's own Flux Kustomization, listed in the
+// organization's Kustomization, which applies dev01's release.
+func addDev01Kustomization(t *testing.T, l *lab) {
+	t.Helper()
+	ks := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization",
+		"metadata": map[string]any{"name": "gazelle-clusters-dev01", "namespace": "default", "labels": map[string]any{labelKustomizeName: "gazelle-gitops", labelKustomizeNamespace: "default"}},
+		"spec":     map[string]any{"path": "./" + dev01Dir, "prune": true},
+		"status":   map[string]any{"inventory": map[string]any{"entries": []any{map[string]any{"id": "org-acme_dev01_helm.toolkit.fluxcd.io_HelmRelease", "v": "v2"}}}},
+	}}
+	_, err := l.installation.Resource(KustomizationGVR).Namespace("default").Create(context.Background(), ks, metav1.CreateOptions{})
+	require.NoError(t, err)
 }
 
 func setPrune(t *testing.T, l *lab, name string, prune bool) {
