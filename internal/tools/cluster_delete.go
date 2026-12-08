@@ -143,7 +143,11 @@ func (s *Service) DeleteCluster(ctx context.Context, in DeleteClusterInput) (*Wr
 	}
 	targets := backendRefs(s.cfg.ModelManagerNamespace, registered)
 	if merged == nil {
-		targets = append(targets, clusterRelease(ns, in.Name)...)
+		targets = append(targets,
+			objectRef{HelmReleaseGVR, ns, in.Name},
+			objectRef{compose.OCIRepositoryGVR, ns, in.Name},
+			objectRef{ConfigMapGVR, ns, compose.ClusterValuesName(in.Name)},
+		)
 	}
 	plans, err := planDeletes(ctx, dyn, targets)
 	if err != nil {
@@ -371,16 +375,6 @@ func getOptional(ctx context.Context, dyn dynamic.Interface, gvr schema.GroupVer
 // actionOf is the delete of one live object.
 func actionOf(obj *unstructured.Unstructured) ObjectAction {
 	return ObjectAction{APIVersion: obj.GetAPIVersion(), Kind: obj.GetKind(), Name: obj.GetName(), Namespace: obj.GetNamespace()}
-}
-
-// object is the object act names, as much of it as a dry-run delete needs.
-func (act ObjectAction) object() *unstructured.Unstructured {
-	obj := &unstructured.Unstructured{}
-	obj.SetAPIVersion(act.APIVersion)
-	obj.SetKind(act.Kind)
-	obj.SetNamespace(act.Namespace)
-	obj.SetName(act.Name)
-	return obj
 }
 
 // mergedRemoval is the cluster's own Flux Kustomization ks (namespace/name)

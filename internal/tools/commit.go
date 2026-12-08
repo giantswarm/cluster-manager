@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/giantswarm/gitops-commit/dryrun"
 	gitforge "github.com/giantswarm/gitops-commit/forge"
@@ -289,18 +288,18 @@ func fileObject(obj *unstructured.Unstructured) *unstructured.Unstructured {
 // and the call's clients, so RBAC and admission decide as for the same writes
 // in mode apply: merge is what Flux applies after the merge (Apply, the
 // objects as their files carry them) and deletes where the Kustomization
-// prunes (Remove, Prune); live is what the call writes and deletes itself,
-// deletes that always take effect. It runs before any live write and before
-// the pull request; a refusal is an *ErrRefused naming each refused object.
-func (s *Service) dryRunAsCaller(ctx context.Context, merge manifest.Change, live liveWrites) error {
+// prunes (Remove, Prune); liveApply and liveDelete are what the call writes
+// and deletes itself, deletes that always take effect. It runs before any
+// write and before the pull request; a refusal is an *ErrRefused naming each
+// refused object.
+func (s *Service) dryRunAsCaller(ctx context.Context, merge manifest.Change, liveApply, liveDelete []*unstructured.Unstructured) error {
 	k, err := s.clients(ctx)
 	if err != nil {
 		return err
 	}
-	write, remove := live.objects()
-	change := manifest.Change{Apply: append(merge.Apply, write...), Remove: remove, Prune: true}
+	change := manifest.Change{Apply: append(merge.Apply, liveApply...), Remove: liveDelete, Prune: true}
 	if merge.Prune {
-		change.Remove = append(merge.Remove, remove...)
+		change.Remove = append(merge.Remove, liveDelete...)
 	}
 	err = dryrun.NewChecker(k.Dynamic, k.Discovery, compose.ManagedBy).Check(ctx, change)
 	if errors.Is(err, dryrun.ErrRefused) {
@@ -324,12 +323,6 @@ type commitPlan struct {
 	*layout.Plan
 	target *CommitTarget
 	remote GitHubRemote
-	// opened is the pull request open opened or found open on the branch;
-	// nil before open, on a dry run and when nothing changes.
-	opened *gitforge.PullRequest
-	// openedBefore reports that opened was open before this call: an
-	// earlier call with the same arguments opened it.
-	openedBefore bool
 }
 
 // readBase reads a file at the base branch; nil without error when absent.
@@ -389,89 +382,10 @@ func (p *commitPlan) open(ctx context.Context, gh *GitHubUserAccessToken, branch
 	if dryRun || !p.Changed() {
 		return out, nil
 	}
-	change := p.Change()
-	_, openedBefore, err := p.remote.FindPullRequest(ctx, change.Location.Repository, branch)
+	prs, err := gitforge.Open(ctx, p.remote, gitforge.Request{Branch: branch, Title: title, Body: body}, []gitforge.Change{p.Change()})
 	if err != nil {
 		return nil, commitError(err)
 	}
-	prs, err := gitforge.Open(ctx, p.remote, gitforge.Request{Branch: branch, Title: title, Body: body}, []gitforge.Change{change})
-	if err != nil {
-		return nil, commitError(err)
-	}
-	p.opened, p.openedBefore = &prs[0], openedBefore
 	out.PullRequest, out.Number = prs[0].URL, prs[0].Number
 	return out, nil
-}
-
-// closeOnLiveFailure answers err, the failure of a live write made after
-// the pull request opened: the pull request this call opened is closed and
-// its branch deleted, so none stays open for a change whose live part
-// failed. One an earlier call opened stays open: the re-run that failed does
-// not withdraw it. The answer names the live writes made before the failure,
-// which stay.
-func (p *commitPlan) closeOnLiveFailure(ctx context.Context, out *WriteResult, err error) error {
-	done := liveWritesDone(out)
-	switch {
-	case p.opened == nil:
-		return fmt.Errorf("%w%s", err, done)
-	case p.openedBefore:
-		return fmt.Errorf("%w; pull request %s stays open: an earlier call opened it%s", err, p.opened.URL, done)
-	}
-	if cerr := p.remote.Close(ctx, *p.opened, true); cerr != nil {
-		return fmt.Errorf("%w; pull request %s stays open: close it (%v)%s", err, p.opened.URL, cerr, done)
-	}
-	return fmt.Errorf("%w; pull request %s is closed and its branch deleted%s", err, p.opened.URL, done)
-}
-
-// liveWritesDone names the live writes out records as made, for
-// closeOnLiveFailure.
-func liveWritesDone(out *WriteResult) string {
-	var made []string
-	for _, o := range out.Objects {
-		if o.Action == actionPending || o.Action == actionUnchanged {
-			continue
-		}
-		made = append(made, fmt.Sprintf("%s %s %s/%s", o.Action, o.Kind, o.Namespace, o.Name))
-	}
-	if len(made) == 0 {
-		return ""
-	}
-	return "; live writes made before the failure, which stay: " + strings.Join(made, ", ")
-}
-
-// liveWrites are the live writes of a commit-mode call: planned, with every
-// refusal, before the pull request opens, and made once it is open.
-type liveWrites struct {
-	apply  []applyPlan
-	delete []deletePlan
-}
-
-// objects are what w writes and deletes, for dryRunAsCaller.
-func (w liveWrites) objects() (write, remove []*unstructured.Unstructured) {
-	for _, p := range w.apply {
-		write = append(write, p.obj)
-	}
-	for _, p := range w.delete {
-		remove = append(remove, p.act.object())
-	}
-	return write, remove
-}
-
-// make makes w in order within the budget, the applies before the deletes,
-// and records each write once it is made; what the budget leaves no room
-// for is pending.
-func (w liveWrites) make(ctx context.Context, dyn dynamic.Interface, dryRun bool, out *WriteResult, budget time.Time) error {
-	td := newTeardown(ctx, dyn, dryRun, out, budget)
-	for _, p := range w.apply {
-		if err := td.apply(p); err != nil {
-			return err
-		}
-	}
-	if err := td.deleteAll(w.delete); err != nil {
-		return err
-	}
-	if out.Partial {
-		out.NextStep = "the pull request is open and some live writes are pending: the answer went out within the caller's deadline instead of making them; re-run with the same arguments: the pull request stays and the re-run makes them"
-	}
-	return nil
 }

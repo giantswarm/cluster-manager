@@ -50,7 +50,7 @@ func (s *Service) commitCreateCluster(ctx context.Context, dyn dynamic.Interface
 	if ks != nil {
 		write = append(write, ks)
 	}
-	if err := s.dryRunAsCaller(ctx, manifest.Change{Apply: write}, liveWrites{}); err != nil {
+	if err := s.dryRunAsCaller(ctx, manifest.Change{Apply: write}, nil, nil); err != nil {
 		return err
 	}
 	plan := &commitPlan{Plan: built.Plan, target: &CommitTarget{
@@ -116,17 +116,6 @@ func collectsOnDelete(ks *unstructured.Unstructured) bool {
 	}
 	prune, _, _ := unstructured.NestedBool(ks.Object, "spec", "prune")
 	return prune
-}
-
-// clusterRelease is what create_cluster lands for a cluster and
-// delete_cluster in mode apply deletes: the release, its source and its
-// values.
-func clusterRelease(ns, cluster string) []objectRef {
-	return []objectRef{
-		{HelmReleaseGVR, ns, cluster},
-		{compose.OCIRepositoryGVR, ns, cluster},
-		{ConfigMapGVR, ns, compose.ClusterValuesName(cluster)},
-	}
 }
 
 // plannedObject is the object of the plan's file p as the merge writes it;
@@ -239,19 +228,29 @@ func (s *Service) commitDeleteCluster(ctx context.Context, dyn dynamic.Interface
 	if err != nil {
 		return err
 	}
-	backends, err := planDeletes(ctx, dyn, backendRefs(s.cfg.ModelManagerNamespace, registered))
+	backends, err := liveObjects(ctx, dyn, backendRefs(s.cfg.ModelManagerNamespace, registered))
 	if err != nil {
 		return err
 	}
-	live := liveWrites{delete: backends}
 	merge := manifest.Change{Prune: built.Prune}
 	if merge.Prune {
 		if merge.Remove, err = clusterRemovals(ctx, dyn, built.Kustomization); err != nil {
 			return err
 		}
 	}
-	if err := s.dryRunAsCaller(ctx, merge, live); err != nil {
+	if err := s.dryRunAsCaller(ctx, merge, nil, backends); err != nil {
 		return err
+	}
+	if len(registered) > 0 {
+		plans, err := planDeletes(ctx, dyn, backendRefs(s.cfg.ModelManagerNamespace, registered))
+		if err != nil {
+			return err
+		}
+		td := newTeardown(ctx, dyn, in.DryRun, out, s.budget(ctx, start, 0))
+		if err := td.deleteAll(plans); err != nil {
+			return err
+		}
+		td.finish()
 	}
 	if out.WithCluster, err = clusterReleases(ctx, dyn, ns, in.Name); err != nil {
 		return err
@@ -269,8 +268,5 @@ func (s *Service) commitDeleteCluster(ctx context.Context, dyn dynamic.Interface
 	}
 	out.Commit = res
 	out.NextStep = commitNextStep(plan, res, in.DryRun, "the removal", gh.Login, "then the live step commit.liveSteps names")
-	if err := live.make(ctx, dyn, in.DryRun, out, s.budget(ctx, start, 0)); err != nil {
-		return plan.closeOnLiveFailure(ctx, out, err)
-	}
 	return nil
 }

@@ -161,3 +161,48 @@ func TestDeleteNodePoolCommitRefusedForTheCaller(t *testing.T) {
 		assert.Empty(t, log.seen())
 	}
 }
+
+// TestDeleteClusterCommitChecksTheInventory: where the organization's
+// Kustomization prunes, the merge deletes the cluster's Kustomization, and
+// its deletion every object its inventory lists, unless its deletionPolicy
+// orphans them.
+func TestDeleteClusterCommitChecksTheInventory(t *testing.T) {
+	for name, tc := range map[string]struct {
+		deletionPolicy string
+		refused        bool
+	}{
+		"MirrorPrune follows spec.prune": {refused: true},
+		"Delete":                         {deletionPolicy: "Delete", refused: true},
+		"Orphan":                         {deletionPolicy: "Orphan"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, svc, fake := deleteCommitLab(t, dev01InGit())
+			addDev01Kustomization(t, l)
+			setPrune(t, l, "gazelle-gitops", true)
+			setInventory(t, l, "gazelle-clusters-dev01", "org-acme_dev01-registry__Secret")
+			if tc.deletionPolicy != "" {
+				setDeletionPolicy(t, l, "gazelle-clusters-dev01", tc.deletionPolicy)
+			}
+			forbidAsCaller(t, l.installation, "delete", compose.SecretGVR)
+			_, err := svc.DeleteCluster(asPerson(context.Background()), dev01DeleteCommit())
+			if !tc.refused {
+				require.NoError(t, err)
+				assert.Len(t, fake.PullRequests(), 1)
+				return
+			}
+			assertRefused(t, err, refusedForYou)
+			assert.Contains(t, err.Error(), "prune Secret org-acme/dev01-registry")
+			assert.Empty(t, fake.PullRequests())
+		})
+	}
+}
+
+func setDeletionPolicy(t *testing.T, l *lab, name, policy string) {
+	t.Helper()
+	res := l.installation.Resource(KustomizationGVR).Namespace("default")
+	ks, err := res.Get(context.Background(), name, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NoError(t, unstructured.SetNestedField(ks.Object, policy, "spec", "deletionPolicy"))
+	_, err = res.Update(context.Background(), ks, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}

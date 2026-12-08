@@ -24,7 +24,7 @@ confirms.
 
 ## Only what the cluster accepts from you
 
-Before it writes anything live or opens the pull request, commit mode asks the installation whether
+Before it writes anything, live or in the pull request, commit mode asks the installation whether
 it accepts the change from you: a server-side dry run (`dryRun=All`) with your Kubernetes identity,
 through gitops-commit's `dryrun.Checker`, so RBAC and admission decide as for the same write in mode
 apply. Flux applies the merge with its own service account; the dry run keeps that from doing for
@@ -40,14 +40,3 @@ you what Kubernetes would refuse you.
 A refusal names each refused object; nothing is written and no pull request is opened. Where the
 Kustomization does not prune, the merge deletes nothing: mode apply checks the deletion when it
 makes it.
-
-## Order of the writes
-
-1. The live writes are planned: every refusal they can meet (an object someone else owns, one
-   Flux applies from git) comes here.
-2. The dry run above.
-3. The pull request. If it does not open, nothing is written live.
-4. The live writes: the backend registrations, written, re-written or removed, and the objects
-   `delete_node_pool` removes live. If one fails, the pull request the call opened is closed and
-   its branch deleted; one an earlier call with the same arguments opened stays open. The answer
-   names the live writes made before the failure, which stay.

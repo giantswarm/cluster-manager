@@ -509,6 +509,9 @@ func (s *Service) CreateNodePool(ctx context.Context, in CreateNodePoolInput) (*
 		if err := s.commitCreate(ctx, dyn, c, in, releases, backends, out, start, target.warmup); err != nil {
 			return nil, err
 		}
+		if err := retireSharedBackends(ctx, dyn, c.GetName(), backends, in.DryRun, out); err != nil {
+			return nil, err
+		}
 		logApplied(ctx, "create_node_pool", out, start, target.warmup)
 		return out, nil
 	}
