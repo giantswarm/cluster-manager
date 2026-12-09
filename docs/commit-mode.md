@@ -57,5 +57,6 @@ that Kustomization, or to use mode apply for objects that Flux does not apply fr
 - Inline `spec.postBuild.substitute` values are the Kustomization's own: they are allowed.
 - `delete_node_pool` and `delete_cluster` are not refused: a removal writes no text of yours into
   git, and a refusal would keep the objects there.
-- `list_clusters` names the commit target as before.
+- `list_clusters` still names the commit target of such a cluster (`commitTarget`); `create_node_pool`
+  in mode commit refuses it.
 - Mode apply writes no file to git, so Flux substitutes nothing.

@@ -239,9 +239,12 @@ func TestCommitAsksForTheGrant(t *testing.T) {
 // TestCommitFetchesTheGrantFirst: every commit-mode tool fetches the
 // person's grant before it writes anything, so a call without the grant
 // answers grant_required and writes nothing. The removals fetch it before
-// they read anything; the creates first read the cluster or the Organization
-// and find their commit target, which they may refuse without the grant.
+// they read anything; the creates first read only the cluster or the
+// Organization and its commit target (the HelmRelease or App, the
+// Kustomization and its GitRepository), which they may refuse without the
+// grant.
 func TestCommitFetchesTheGrantFirst(t *testing.T) {
+	commitTargetReads := []string{"get clusters", "list clusters", "get helmreleases", "get apps", "get organizations", "get kustomizations", "get gitrepositories"}
 	fleetLab := func(t *testing.T) (*lab, *forgetest.Remote) {
 		return commitLab(t, map[string][]byte{".sops.yaml": sopsAge(t)})
 	}
@@ -283,7 +286,7 @@ func TestCommitFetchesTheGrantFirst(t *testing.T) {
 			require.True(t, isGrant)
 			require.Equal(t, 1, fetches)
 			if tc.reads {
-				require.Empty(t, writes(actions()))
+				require.Subset(t, commitTargetReads, actions())
 			} else {
 				require.Empty(t, actions())
 			}
