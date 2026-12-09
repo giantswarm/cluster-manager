@@ -40,3 +40,22 @@ you what Kubernetes would refuse you.
 A refusal names each refused object; nothing is written and no pull request is opened. Where the
 Kustomization does not prune, the merge deletes nothing: mode apply checks the deletion when it
 makes it.
+
+## No substitution from ConfigMaps or Secrets
+
+Flux fills each `${...}` in the files that a Kustomization applies with the values of its
+`spec.postBuild.substituteFrom`: ConfigMaps and Secrets that you may not be able to read. A file
+that commit mode writes for you there could carry such a value into the objects that Flux applies.
+
+So `create_node_pool` and `create_cluster` in mode commit refuse a commit target whose Kustomization
+sets `spec.postBuild.substituteFrom` to anything but nothing, null or an empty list: for a node pool
+the Kustomization that lists the cluster, for a new cluster the one that lists the `Organization`.
+The refusal names the Kustomization and comes on a dry run too, before the call fetches your GitHub
+grant and before anything is written. The way out is to remove `spec.postBuild.substituteFrom` from
+that Kustomization, or to use mode apply for objects that Flux does not apply from git yet.
+
+- Inline `spec.postBuild.substitute` values are the Kustomization's own: they are allowed.
+- `delete_node_pool` and `delete_cluster` are not refused: a removal writes no text of yours into
+  git, and a refusal would keep the objects there.
+- `list_clusters` names the commit target as before.
+- Mode apply writes no file to git, so Flux substitutes nothing.

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/giantswarm/gitops-commit/layout"
 	"golang.org/x/sync/errgroup"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -271,14 +272,13 @@ type CreateClusterInput struct {
 // would install — the chart's defaults, the installation's, the cluster's —
 // match the chart's own values.schema.json. Mode commit opens the pull
 // request that adds the cluster to the repository owning its Organization
-// instead (commitCreateCluster).
+// instead (commitCreateCluster); it refuses the Organization's commit target —
+// no Kustomization lists it, it cannot confirm it, or it substitutes from
+// ConfigMaps or Secrets (clusterWritePlace) — before it fetches the person's
+// GitHub grant.
 func (s *Service) CreateCluster(ctx context.Context, in CreateClusterInput) (*WriteResult, error) {
 	start := time.Now()
 	if err := s.checkMode(in.Mode, true); err != nil {
-		return nil, err
-	}
-	ctx, err := s.authorizeCommit(ctx, in.Mode)
-	if err != nil {
 		return nil, err
 	}
 	spec := compose.ClusterSpec{
@@ -297,6 +297,19 @@ func (s *Service) CreateCluster(ctx context.Context, in CreateClusterInput) (*Wr
 		return nil, err
 	}
 	dyn := k.Dynamic
+	// Mode commit finds the commit target, and refuses one whose
+	// Kustomization would substitute into the cluster's files, before it
+	// fetches the person's GitHub grant.
+	var place layout.Cluster
+	if in.Mode == ModeCommit {
+		if place, err = clusterWritePlace(ctx, dyn, s.cfg.Installation, spec); err != nil {
+			return nil, err
+		}
+	}
+	ctx, err = s.authorizeCommit(ctx, in.Mode)
+	if err != nil {
+		return nil, err
+	}
 	var (
 		installation map[string]any
 		release      *Release
@@ -345,7 +358,7 @@ func (s *Service) CreateCluster(ctx context.Context, in CreateClusterInput) (*Wr
 		OIDC: clusterTrust(spec, values), RBAC: rbac, Objects: []ObjectAction{},
 	}
 	if in.Mode == ModeCommit {
-		err = s.commitCreateCluster(ctx, dyn, spec, objs, in.DryRun, out)
+		err = s.commitCreateCluster(ctx, dyn, place, spec, objs, in.DryRun, out)
 	} else {
 		err = applyAll(ctx, dyn, objs, in.DryRun, out, s.budget(ctx, start, 0))
 	}

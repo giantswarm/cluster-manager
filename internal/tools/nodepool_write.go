@@ -362,6 +362,9 @@ func (a ObjectAction) String() string {
 // LLMInferenceServiceConfigs a serving layer that went left terminating in
 // the release namespace are healed before the slice lands
 // (giantswarm/cluster-manager#28). Every refusal comes before any write.
+// Mode commit refuses the cluster's commit target — no Kustomization lists
+// the cluster, it cannot confirm it, or it substitutes from ConfigMaps or
+// Secrets (poolWriteLocation) — before it fetches the person's GitHub grant.
 //
 // The call answers within the aggregator's deadline for a tool call
 // (giantswarm/cluster-manager#34): everything it reads is read once,
@@ -377,10 +380,6 @@ func (s *Service) CreateNodePool(ctx context.Context, in CreateNodePoolInput) (*
 	if err := s.checkMode(in.Mode, true); err != nil {
 		return nil, err
 	}
-	ctx, err := s.authorizeCommit(ctx, in.Mode)
-	if err != nil {
-		return nil, err
-	}
 	k, err := s.clients(ctx)
 	if err != nil {
 		return nil, err
@@ -390,6 +389,19 @@ func (s *Service) CreateNodePool(ctx context.Context, in CreateNodePoolInput) (*
 		return nil, err
 	}
 	dyn := k.Dynamic
+	// Mode commit finds the commit target, and refuses one whose
+	// Kustomization would substitute into the pool's files, before it fetches
+	// the person's GitHub grant.
+	var loc commitLocation
+	if in.Mode == ModeCommit {
+		if loc, err = poolWriteLocation(ctx, dyn, c, in.Pool.Name); err != nil {
+			return nil, err
+		}
+	}
+	ctx, err = s.authorizeCommit(ctx, in.Mode)
+	if err != nil {
+		return nil, err
+	}
 	shapes, err := compose.Shapes(in.Pool.Accelerator, in.Pool.Sizes)
 	if err != nil {
 		return nil, err
@@ -506,7 +518,7 @@ func (s *Service) CreateNodePool(ctx context.Context, in CreateNodePoolInput) (*
 	}
 	if in.Mode == ModeCommit {
 		releases := append(append(objs, sliceObjs...), operatorObjs...)
-		if err := s.commitCreate(ctx, dyn, c, in, releases, backends, out, start, target.warmup); err != nil {
+		if err := s.commitCreate(ctx, dyn, c, loc, in, releases, backends, out, start, target.warmup); err != nil {
 			return nil, err
 		}
 		if err := retireSharedBackends(ctx, dyn, c.GetName(), backends, in.DryRun, out); err != nil {

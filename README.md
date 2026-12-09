@@ -168,6 +168,10 @@ as files into the repository that owns the cluster and open one pull request as 
   one Flux generates it and includes the directory by itself.
 - **Which labels count.** An object's Flux labels count only when the Kustomization they name lists
   the object in its inventory; [docs/commit-mode.md](docs/commit-mode.md) has the rule and each answer.
+- **No substitution from ConfigMaps or Secrets.** `create_node_pool` and `create_cluster` refuse a
+  commit target whose Kustomization sets `spec.postBuild.substituteFrom`, before they fetch the
+  person's GitHub grant; the removals are not refused
+  ([docs/commit-mode.md](docs/commit-mode.md#no-substitution-from-configmaps-or-secrets)).
 - **As whom.** With chart `github.enabled` and `github.tokenExchange`, the registration stays the
   forwarded ID token and only a commit asks for GitHub: the server fetches the person's App user token
   from muster's RFC 8693 broker for that call (audience `github.tokenExchange.audience`), verifies it with

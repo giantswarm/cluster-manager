@@ -89,6 +89,24 @@ func fluxOwnerOf(ctx context.Context, dyn dynamic.Interface, obj *unstructured.U
 	return fluxOwner{}, err
 }
 
+// substitutesFrom reports whether the Flux Kustomization ks fills ${...} in
+// the files it applies from ConfigMaps or Secrets: whether it sets
+// spec.postBuild.substituteFrom. It fails closed: anything there but nothing,
+// null or an empty list counts, and so does a spec or postBuild that is no
+// map. Inline spec.postBuild.substitute values are the Kustomization's own
+// and do not count.
+func substitutesFrom(ks *unstructured.Unstructured) bool {
+	value, found, err := unstructured.NestedFieldNoCopy(ks.Object, "spec", "postBuild", "substituteFrom")
+	switch {
+	case err != nil:
+		return true
+	case !found || value == nil:
+		return false
+	}
+	list, ok := value.([]any)
+	return !ok || len(list) > 0
+}
+
 // fluxReason is the resolver's err without the sentinel's own words.
 func fluxReason(err, sentinel error) string {
 	return strings.TrimPrefix(err.Error(), sentinel.Error()+": ")
