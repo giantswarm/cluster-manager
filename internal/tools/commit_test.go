@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,6 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
@@ -234,47 +237,242 @@ func TestCommitAsksForTheGrant(t *testing.T) {
 }
 
 // TestCommitFetchesTheGrantFirst: every commit-mode tool fetches the
-// person's grant before it reads or writes anything, so a call without the
-// grant answers grant_required and touches no cluster.
+// person's grant before it writes anything, so a call without the grant
+// answers grant_required and writes nothing. The removals fetch it before
+// they read anything; the creates first read only the cluster or the
+// Organization and its commit target (the HelmRelease or App, the
+// Kustomization and its GitRepository), which they may refuse without the
+// grant.
 func TestCommitFetchesTheGrantFirst(t *testing.T) {
-	calls := map[string]func(*Service, context.Context) error{
-		"create_cluster": func(s *Service, ctx context.Context) error { _, err := s.CreateCluster(ctx, dev01Commit()); return err },
-		"delete_cluster": func(s *Service, ctx context.Context) error {
+	commitTargetReads := []string{"get clusters", "list clusters", "get helmreleases", "get apps", "get organizations", "get kustomizations", "get gitrepositories"}
+	fleetLab := func(t *testing.T) (*lab, *forgetest.Remote) {
+		return commitLab(t, map[string][]byte{".sops.yaml": sopsAge(t)})
+	}
+	clusterLab := func(t *testing.T) (*lab, *forgetest.Remote) {
+		l, _, fake := clusterCommitLab(t, acmeBase())
+		return l, fake
+	}
+	for name, tc := range map[string]struct {
+		lab  func(*testing.T) (*lab, *forgetest.Remote)
+		call func(*Service, context.Context) error
+		// reads: the call finds its commit target before the grant.
+		reads bool
+	}{
+		"create_cluster": {clusterLab, func(s *Service, ctx context.Context) error { _, err := s.CreateCluster(ctx, dev01Commit()); return err }, true},
+		"delete_cluster": {fleetLab, func(s *Service, ctx context.Context) error {
 			_, err := s.DeleteCluster(ctx, dev01DeleteCommit())
 			return err
-		},
-		"create_node_pool": func(s *Service, ctx context.Context) error {
+		}, false},
+		"create_node_pool": {fleetLab, func(s *Service, ctx context.Context) error {
 			_, err := s.CreateNodePool(ctx, commitMode(l4("wc1", "gpu-l4", false)))
 			return err
-		},
-		"delete_node_pool": func(s *Service, ctx context.Context) error {
+		}, true},
+		"delete_node_pool": {fleetLab, func(s *Service, ctx context.Context) error {
 			_, err := s.DeleteNodePool(ctx, DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeCommit})
 			return err
-		},
-	}
-	for name, call := range calls {
+		}, false},
+	} {
 		t.Run(name, func(t *testing.T) {
-			l, fake := commitLab(t, map[string][]byte{".sops.yaml": sopsAge(t)})
+			l, fake := tc.lab(t)
 			fetches := 0
 			user := WithGitHubUser(func(context.Context) (*GitHubUserAccessToken, error) {
 				fetches++
 				return nil, &ErrGrantRequired{App: "github", Reason: "grant it"}
 			})
 			svc := l.service(Config{Installation: "gazelle"}, withFake(fake), user)
-			fakes := []*dynamicfake.FakeDynamicClient{l.installation.(*dynamicfake.FakeDynamicClient), fakeTarget(t, l, wc1APIServer)}
-			for _, dyn := range fakes {
-				dyn.ClearActions()
-			}
+			actions := watchActions(t, l)
 
-			_, isGrant := errors.AsType[*ErrGrantRequired](call(svc, t.Context()))
+			_, isGrant := errors.AsType[*ErrGrantRequired](tc.call(svc, t.Context()))
 			require.True(t, isGrant)
 			require.Equal(t, 1, fetches)
-			for _, dyn := range fakes {
-				require.Empty(t, dyn.Actions())
+			if tc.reads {
+				require.Subset(t, commitTargetReads, actions())
+			} else {
+				require.Empty(t, actions())
 			}
 			require.Empty(t, fake.PullRequests())
 		})
 	}
+}
+
+// watchActions clears the actions on the lab's installation and workload
+// clusters, and returns what was done on them since: "<verb> <resource>".
+func watchActions(t *testing.T, l *lab) func() []string {
+	t.Helper()
+	fakes := []dynamic.Interface{l.installation}
+	for _, target := range l.targets {
+		fakes = append(fakes, target)
+	}
+	for _, dyn := range fakes {
+		fake, ok := dyn.(*dynamicfake.FakeDynamicClient)
+		require.True(t, ok)
+		fake.ClearActions()
+	}
+	return func() []string {
+		var out []string
+		for _, dyn := range fakes {
+			for _, a := range dyn.(*dynamicfake.FakeDynamicClient).Actions() {
+				out = append(out, a.GetVerb()+" "+a.GetResource().Resource)
+			}
+		}
+		return out
+	}
+}
+
+// writes are the actions that are no read.
+func writes(actions []string) []string {
+	var out []string
+	for _, a := range actions {
+		verb, _, _ := strings.Cut(a, " ")
+		if verb != "get" && verb != "list" && verb != "watch" {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// setPostBuild sets the spec.postBuild of the Kustomization default/name.
+func setPostBuild(t *testing.T, l *lab, name string, postBuild map[string]any) {
+	t.Helper()
+	res := l.installation.Resource(KustomizationGVR).Namespace("default")
+	ks, err := res.Get(t.Context(), name, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NoError(t, unstructured.SetNestedField(ks.Object, postBuild, "spec", "postBuild"))
+	_, err = res.Update(t.Context(), ks, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}
+
+// untouchedGitHub offers commit mode with a GitHub that fails the test when
+// it is reached: for the person's grant (GET /user) or for a repository.
+func untouchedGitHub(t *testing.T) Option {
+	reached := errors.New("GitHub was reached")
+	return func(s *Service) {
+		WithGitHub(func(string) (GitHubRemote, error) {
+			t.Error(reached)
+			return nil, reached
+		})(s)
+		WithGitHubUser(func(context.Context) (*GitHubUserAccessToken, error) {
+			t.Error(reached)
+			return nil, reached
+		})(s)
+	}
+}
+
+// TestCommitRefusesAWriteUnderAKustomizationThatSubstitutesFromConfigMapsOrSecrets:
+// Flux fills each ${...} in the files of a Kustomization that sets
+// spec.postBuild.substituteFrom with values from ConfigMaps or Secrets that
+// the person may not be able to read. So create_node_pool and create_cluster
+// in mode commit refuse to write there, on the dry run with the commit's
+// answer, before GitHub is reached (the person's grant too) and before
+// anything is written. A value that is no list is refused too
+// (giantswarm/connector-manager#22, item 3).
+func TestCommitRefusesAWriteUnderAKustomizationThatSubstitutesFromConfigMapsOrSecrets(t *testing.T) {
+	for _, tc := range []struct {
+		tool string
+		// setup is the lab, the Kustomization (in default) of the commit
+		// target, the service's options and the call.
+		setup func(t *testing.T) (*lab, string, []Option, func(*Service, bool) error)
+		want  string
+	}{
+		{"create_node_pool", func(t *testing.T) (*lab, string, []Option, func(*Service, bool) error) {
+			l, _ := commitLab(t, nil)
+			return l, "acme-clusters-wc1", nil, func(s *Service, dryRun bool) error {
+				_, err := s.CreateNodePool(t.Context(), commitMode(l4("wc1", "gpu-l4", dryRun)))
+				return err
+			}
+		}, "the files of node pool gpu-l4 of cluster org-acme/wc1 go to the directory of Flux Kustomization default/acme-clusters-wc1, which sets spec.postBuild.substituteFrom"},
+		{"create_cluster", func(t *testing.T) (*lab, string, []Option, func(*Service, bool) error) {
+			l, _, _ := clusterCommitLab(t, nil)
+			return l, "gazelle-gitops", []Option{WithChartReader(releaseCharts(t))}, func(s *Service, dryRun bool) error {
+				in := dev01Commit()
+				in.DryRun = dryRun
+				_, err := s.CreateCluster(t.Context(), in)
+				return err
+			}
+		}, "the files of workload cluster dev01 of organization acme go to the directory of Flux Kustomization default/gazelle-gitops, which sets spec.postBuild.substituteFrom"},
+	} {
+		for shape, substituteFrom := range map[string]any{
+			"a list":  []any{map[string]any{"kind": "Secret", "name": "cluster-values"}},
+			"no list": map[string]any{"kind": "Secret", "name": "cluster-values"},
+		} {
+			t.Run(tc.tool+"/"+shape, func(t *testing.T) {
+				l, ks, opts, call := tc.setup(t)
+				setPostBuild(t, l, ks, map[string]any{"substitute": map[string]any{"cluster": "lab"}, "substituteFrom": substituteFrom})
+				svc := l.service(Config{Installation: "gazelle"}, append(opts, untouchedGitHub(t))...)
+				actions := watchActions(t, l)
+
+				dry, real := call(svc, true), call(svc, false)
+				assertRefused(t, real, tc.want)
+				assertRefused(t, dry, tc.want)
+				assert.Equal(t, real.Error(), dry.Error(), "the dry run answers as the commit")
+				for _, want := range []string{
+					"values from ConfigMaps or Secrets that you may not be able to read",
+					"Remove spec.postBuild.substituteFrom from that Kustomization, or use mode apply",
+					"nothing was written",
+				} {
+					assert.Contains(t, real.Error(), want)
+				}
+				assert.Empty(t, writes(actions()))
+			})
+		}
+	}
+}
+
+// TestCommitUnderAKustomizationThatSubstitutesNothingFromConfigMapsOrSecretsOpensThePullRequest:
+// inline spec.postBuild.substitute values are the Kustomization's own, and an
+// empty or null substituteFrom reads nothing, so create_node_pool in mode
+// commit opens its pull request there.
+func TestCommitUnderAKustomizationThatSubstitutesNothingFromConfigMapsOrSecretsOpensThePullRequest(t *testing.T) {
+	for name, postBuild := range map[string]map[string]any{
+		"inline substitute":       {"substitute": map[string]any{"cluster": "wc1"}},
+		"an empty substituteFrom": {"substitute": map[string]any{"cluster": "wc1"}, "substituteFrom": []any{}},
+		"a null substituteFrom":   {"substituteFrom": nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, fake := commitLab(t, map[string][]byte{".sops.yaml": sopsAge(t)})
+			setPostBuild(t, l, "acme-clusters-wc1", postBuild)
+			out, err := l.service(Config{Installation: "gazelle"}, withFake(fake)).CreateNodePool(asPerson(t.Context()), commitMode(l4("wc1", "gpu-l4", false)))
+			require.NoError(t, err)
+			assert.NotEmpty(t, out.Commit.PullRequest)
+		})
+	}
+}
+
+// TestCommitRefusesNoRemovalAndNoReadUnderAKustomizationThatSubstitutesFromConfigMapsOrSecrets:
+// a removal writes no text of the person into git, and a refusal would keep
+// the objects there; a read writes nothing. So under a Kustomization that
+// sets spec.postBuild.substituteFrom, delete_node_pool and delete_cluster in
+// mode commit open their pull request, and list_clusters names the commit
+// target as before.
+func TestCommitRefusesNoRemovalAndNoReadUnderAKustomizationThatSubstitutesFromConfigMapsOrSecrets(t *testing.T) {
+	substitutesFrom := map[string]any{"substituteFrom": []any{map[string]any{"kind": "Secret", "name": "cluster-values"}}}
+	t.Run("list_clusters", func(t *testing.T) {
+		l, _ := commitLab(t, nil)
+		setPostBuild(t, l, "acme-clusters-wc1", substitutesFrom)
+		list, err := l.service(Config{Installation: "gazelle"}).ListClusters(t.Context())
+		require.NoError(t, err)
+		i := slices.IndexFunc(list.Clusters, func(c Cluster) bool { return c.Name == "wc1" })
+		require.NotEqual(t, -1, i)
+		assert.Equal(t, &CommitTarget{Repository: "acme/workload-clusters-fleet", Branch: "main", Path: commitDir, Kustomization: "default/acme-clusters-wc1"}, list.Clusters[i].CommitTarget)
+	})
+	t.Run("delete_node_pool", func(t *testing.T) {
+		l, fake := commitLab(t, map[string][]byte{
+			commitDir + "/wc1-gpu-a10g.yaml":  []byte("kind: HelmRelease\n"),
+			commitDir + "/kustomization.yaml": []byte("resources:\n  - wc1-gpu-a10g.yaml\n"),
+		})
+		l.target(t, wc1APIServer, "wc1-nodeclaims.yaml", servingAPIs...)
+		setPostBuild(t, l, "acme-clusters-wc1", substitutesFrom)
+		_, err := l.service(Config{Installation: "gazelle"}, withFake(fake)).DeleteNodePool(asPerson(t.Context()), DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeCommit})
+		require.NoError(t, err)
+		assert.Len(t, fake.PullRequests(), 1)
+	})
+	t.Run("delete_cluster", func(t *testing.T) {
+		l, svc, fake := deleteCommitLab(t, dev01InGit())
+		setPostBuild(t, l, "gazelle-gitops", substitutesFrom)
+		_, err := svc.DeleteCluster(asPerson(t.Context()), dev01DeleteCommit())
+		require.NoError(t, err)
+		assert.Len(t, fake.PullRequests(), 1)
+	})
 }
 
 // TestApplyNeverFetchesTheGrant: mode apply needs no GitHub grant.

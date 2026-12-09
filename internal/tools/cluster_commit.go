@@ -24,12 +24,9 @@ import (
 // opened as the caller in the repository that owns the cluster's
 // Organization (gitops-commit's new-cluster layout): one file per object in
 // the cluster's own directory, the cluster's Flux Kustomization and its
-// entry in the organization's workload-clusters/kustomization.yaml.
-func (s *Service) commitCreateCluster(ctx context.Context, dyn dynamic.Interface, spec compose.ClusterSpec, objs []*unstructured.Unstructured, dryRun bool, out *WriteResult) error {
-	place, err := clusterPlace(ctx, dyn, s.cfg.Installation, spec.Organization, spec.Name)
-	if err != nil {
-		return err
-	}
+// entry in the organization's workload-clusters/kustomization.yaml. place is
+// where clusterWritePlace put the cluster.
+func (s *Service) commitCreateCluster(ctx context.Context, dyn dynamic.Interface, place layout.Cluster, spec compose.ClusterSpec, objs []*unstructured.Unstructured, dryRun bool, out *WriteResult) error {
 	remote, gh, err := s.gitHubFor(ctx)
 	if err != nil {
 		return err
@@ -142,36 +139,52 @@ var errOrganizationNotFromGit = errors.New("not reconciled by a Flux Kustomizati
 // labels alone do not count: an Organization the Kustomization they name does
 // not list is not reconciled from git. Read as the caller. An Organization no
 // Kustomization reconciles, or whose Kustomization cannot confirm it, is a
-// refusal with the way out.
-func clusterPlace(ctx context.Context, dyn dynamic.Interface, installation, organization, name string) (layout.Cluster, error) {
+// refusal with the way out. ks is that Kustomization as the resolver read it,
+// its spec.postBuild included.
+func clusterPlace(ctx context.Context, dyn dynamic.Interface, installation, organization, name string) (place layout.Cluster, ks *unstructured.Unstructured, err error) {
 	org, err := dyn.Resource(OrganizationGVR).Get(ctx, organization, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return layout.Cluster{}, &ErrRefused{Reason: fmt.Sprintf("organization %s does not exist on this installation — create the organization first", organization)}
+		return layout.Cluster{}, nil, &ErrRefused{Reason: fmt.Sprintf("organization %s does not exist on this installation — create the organization first", organization)}
 	}
 	if err != nil {
-		return layout.Cluster{}, fmt.Errorf("get Organization %s: %w", organization, err)
+		return layout.Cluster{}, nil, fmt.Errorf("get Organization %s: %w", organization, err)
 	}
 	ksName, ksNamespace := org.GetLabels()[labelKustomizeName], org.GetLabels()[labelKustomizeNamespace]
 	flux, err := fluxOwnerOf(ctx, dyn, org)
 	switch {
 	case err != nil:
-		return layout.Cluster{}, fmt.Errorf("find the repository that owns organization %s: %w", organization, err)
+		return layout.Cluster{}, nil, fmt.Errorf("find the repository that owns organization %s: %w", organization, err)
 	case flux.gone != nil:
-		return layout.Cluster{}, fmt.Errorf("get Kustomization %s/%s owning organization %s: %w", ksNamespace, ksName, organization, flux.gone)
+		return layout.Cluster{}, nil, fmt.Errorf("get Kustomization %s/%s owning organization %s: %w", ksNamespace, ksName, organization, flux.gone)
 	case flux.notApplied != nil && ksName == "" && ksNamespace == "":
-		return layout.Cluster{}, clusterLayoutError(fmt.Errorf("organization %s: %w", organization, errOrganizationNotFromGit))
+		return layout.Cluster{}, nil, clusterLayoutError(fmt.Errorf("organization %s: %w", organization, errOrganizationNotFromGit))
 	case flux.notApplied != nil:
-		return layout.Cluster{}, clusterLayoutError(fmt.Errorf("organization %s: %w (%s)", organization, errOrganizationNotFromGit, fluxReason(flux.notApplied, gitopstarget.ErrNotApplied)))
+		return layout.Cluster{}, nil, clusterLayoutError(fmt.Errorf("organization %s: %w (%s)", organization, errOrganizationNotFromGit, fluxReason(flux.notApplied, gitopstarget.ErrNotApplied)))
 	case flux.unconfirmed != "":
-		return layout.Cluster{}, &ErrRefused{Reason: fmt.Sprintf("organization %s: the repository that owns it cannot be confirmed (%s): commit mode writes into that repository — call again once Flux has applied that Kustomization and you may read it", organization, flux.unconfirmed)}
+		return layout.Cluster{}, nil, &ErrRefused{Reason: fmt.Sprintf("organization %s: the repository that owns it cannot be confirmed (%s): commit mode writes into that repository — call again once Flux has applied that Kustomization and you may read it", organization, flux.unconfirmed)}
 	case flux.sourceErr != nil:
-		return layout.Cluster{}, clusterLayoutError(fmt.Errorf("organization %s: %w", organization, flux.sourceErr))
+		return layout.Cluster{}, nil, clusterLayoutError(fmt.Errorf("organization %s: %w", organization, flux.sourceErr))
 	}
-	place, err := layout.NewCluster(flux.target, installation, organization, name)
+	if place, err = layout.NewCluster(flux.target, installation, organization, name); err != nil {
+		return layout.Cluster{}, nil, clusterLayoutError(err)
+	}
+	return place, flux.target.Controller.Object, nil
+}
+
+// clusterWritePlace is clusterPlace for create_cluster's write: an
+// Organization's Kustomization that substitutes from ConfigMaps or Secrets is
+// refused too (substitutionRefusal). That Kustomization applies the cluster's
+// own Flux Kustomization file and its entry; the cluster's objects are
+// applied by that new Kustomization, which sets no postBuild. The rule is
+// the one of every write in mode commit all the same. It reads only the
+// installation, so CreateCluster asks it before it fetches the person's
+// GitHub grant.
+func clusterWritePlace(ctx context.Context, dyn dynamic.Interface, installation string, spec compose.ClusterSpec) (layout.Cluster, error) {
+	place, ks, err := clusterPlace(ctx, dyn, installation, spec.Organization, spec.Name)
 	if err != nil {
-		return layout.Cluster{}, clusterLayoutError(err)
+		return place, err
 	}
-	return place, nil
+	return place, substitutionRefusal(ks, fmt.Sprintf("the files of workload cluster %s of organization %s", spec.Name, spec.Organization))
 }
 
 // clusterLayoutError answers the layout's refusals with the way out.
@@ -205,7 +218,7 @@ func (s *Service) commitDeleteCluster(ctx context.Context, dyn dynamic.Interface
 	case hr == nil && cluster != nil:
 		return &ErrRefused{Reason: fmt.Sprintf("cluster %s/%s has no HelmRelease %s/%s: it was not created by create_cluster — delete it the way it was made", ns, in.Name, ns, in.Name)}
 	}
-	place, err := clusterPlace(ctx, dyn, s.cfg.Installation, in.Organization, in.Name)
+	place, _, err := clusterPlace(ctx, dyn, s.cfg.Installation, in.Organization, in.Name)
 	if err != nil {
 		return err
 	}

@@ -24,18 +24,28 @@ type poolCommit struct {
 	gh     *GitHubUserAccessToken
 }
 
-// newPoolCommit resolves the cluster's repository and the caller's GitHub
-// authorization, both before anything is written.
-func (s *Service) newPoolCommit(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured) (*poolCommit, error) {
-	loc, err := commitLocationFor(ctx, dyn, c)
-	if err != nil {
-		return nil, err
-	}
+// newPoolCommit is the commit into loc, the cluster's repository, with the
+// caller's GitHub authorization; both are resolved before anything is
+// written.
+func (s *Service) newPoolCommit(ctx context.Context, loc commitLocation) (*poolCommit, error) {
 	remote, gh, err := s.gitHubFor(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return &poolCommit{loc: loc, remote: remote, gh: gh}, nil
+}
+
+// poolWriteLocation is commitLocationFor for create_node_pool's write of
+// pool: a Kustomization that substitutes from ConfigMaps or Secrets into the
+// pool's files is refused too (substitutionRefusal). It reads only the
+// installation, so CreateNodePool asks it before it fetches the person's
+// GitHub grant.
+func poolWriteLocation(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured, pool string) (commitLocation, error) {
+	loc, err := commitLocationFor(ctx, dyn, c)
+	if err != nil {
+		return loc, err
+	}
+	return loc, substitutionRefusal(loc.controller, fmt.Sprintf("the files of node pool %s of cluster %s/%s", pool, c.GetNamespace(), c.GetName()))
 }
 
 // fileOf is the file a release object lives in (releaseFiles' naming).
@@ -46,9 +56,10 @@ func (pc *poolCommit) fileOf(kind, name string) string {
 // commitCreate lands create_node_pool's releases as the pull request: the
 // pool's (and, where composed, the operator's and the slice's) files, the
 // stale credentials file of a pool that no longer carries credentials
-// removed, the backend document written live.
-func (s *Service) commitCreate(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured, in CreateNodePoolInput, releases, live []*unstructured.Unstructured, out *WriteResult, start time.Time, warmup time.Duration) error {
-	pc, err := s.newPoolCommit(ctx, dyn, c)
+// removed, the backend document written live. loc is where poolWriteLocation
+// put them.
+func (s *Service) commitCreate(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured, loc commitLocation, in CreateNodePoolInput, releases, live []*unstructured.Unstructured, out *WriteResult, start time.Time, warmup time.Duration) error {
+	pc, err := s.newPoolCommit(ctx, loc)
 	if err != nil {
 		return err
 	}
@@ -100,7 +111,11 @@ func (s *Service) commitCreate(ctx context.Context, dyn dynamic.Interface, c *un
 // document re-written or removed live. A pool that is not in the repository
 // was landed in apply mode and is removed in apply mode.
 func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured, in DeleteNodePoolInput, targets []objectRef, backend *applyPlan, last bool, out *WriteResult, start time.Time, warmup time.Duration) error {
-	pc, err := s.newPoolCommit(ctx, dyn, c)
+	loc, err := commitLocationFor(ctx, dyn, c)
+	if err != nil {
+		return err
+	}
+	pc, err := s.newPoolCommit(ctx, loc)
 	if err != nil {
 		return err
 	}

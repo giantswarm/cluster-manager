@@ -123,6 +123,9 @@ type commitLocation struct {
 	provenance.Location
 	kustomization string
 	prune         bool
+	// controller is that Kustomization as the resolver read it, its
+	// spec.postBuild included.
+	controller *unstructured.Unstructured
 }
 
 // directory is cluster-manager's directory in the repository.
@@ -174,7 +177,7 @@ func commitLocationOf(ctx context.Context, dyn dynamic.Interface, c *unstructure
 	case flux.sourceErr != nil:
 		return commitLocation{}, fmt.Errorf("cluster %s: %w", name, flux.sourceErr)
 	}
-	return commitLocation{Location: flux.target.Location, kustomization: flux.kustomization, prune: flux.target.Controller.Prunes}, nil
+	return commitLocation{Location: flux.target.Location, kustomization: flux.kustomization, prune: flux.target.Controller.Prunes, controller: flux.target.Controller.Object}, nil
 }
 
 // commitLocationFor is commitLocationOf for a write in commit mode: a
@@ -191,11 +194,29 @@ func commitLocationFor(ctx context.Context, dyn dynamic.Interface, c *unstructur
 	return loc, err
 }
 
+// substitutionRefusal refuses a write of files (what names them) into the
+// directory of the Flux Kustomization ks when ks substitutes from ConfigMaps
+// or Secrets (substitutesFrom): Flux fills each ${...} in the files it
+// applies with their values, which the person may not be able to read, and
+// lands the result. create_node_pool and create_cluster ask it before they
+// fetch the person's GitHub grant. A removal is not refused: it writes no
+// text of the person into git, and a refusal would keep the objects there.
+// Mode apply writes no file to git, so Flux substitutes nothing.
+func substitutionRefusal(ks *unstructured.Unstructured, what string) error {
+	if !substitutesFrom(ks) {
+		return nil
+	}
+	return &ErrRefused{Reason: fmt.Sprintf("%s go to the directory of Flux Kustomization %s/%s, which sets spec.postBuild.substituteFrom: Flux fills each ${...} in the files it applies with values from ConfigMaps or Secrets that you may not be able to read. Remove spec.postBuild.substituteFrom from that Kustomization, or use mode apply for objects that Flux does not apply from git yet; nothing was written", what, ks.GetNamespace(), ks.GetName())}
+}
+
 var errNoGitHub = &ErrRefused{Reason: "commit mode opens the pull request with your GitHub authorization, and this call carries none: connect cluster-manager in muster (core_auth_login server=cluster-manager), then call again"}
 
 // authorizeCommit fetches the person's GitHub grant for a commit-mode call
-// before anything is read or written, and returns ctx carrying it; any other
-// mode returns ctx as is.
+// before anything is written, and returns ctx carrying it; any other mode
+// returns ctx as is. delete_node_pool and delete_cluster fetch it before they
+// read anything; create_node_pool and create_cluster first find their commit
+// target on the installation, so that a target they refuse is refused
+// without the grant, then fetch it before they read anything else.
 func (s *Service) authorizeCommit(ctx context.Context, mode string) (context.Context, error) {
 	if mode != ModeCommit {
 		return ctx, nil
