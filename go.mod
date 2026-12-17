@@ -8,7 +8,7 @@ require (
 	filippo.io/age v1.4.0
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/giantswarm/gitops-commit v0.19.0
-	github.com/giantswarm/mcp-oauth v1.40.0
+	github.com/giantswarm/mcp-oauth v1.40.2
 	github.com/giantswarm/mcp-toolkit v0.22.0
 	github.com/giantswarm/mcp-toolkit/k8s v0.2.0
 	github.com/giantswarm/mcp-toolkit/telemetry v0.3.0
@@ -197,7 +197,7 @@ require (
 	go.opentelemetry.io/proto/slim/otlp v1.11.1 // indirect
 	go.yaml.in/yaml/v2 v2.4.5 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/term v0.49.0 // indirect
