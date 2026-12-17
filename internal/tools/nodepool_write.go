@@ -1393,7 +1393,7 @@ func servedModelsClause(ctx context.Context, t target, live bool) (string, []str
 	case len(models) == 0:
 		return fmt.Sprintf(" and %s serves no model: nothing of the platform's serving holds them — something else is scheduled there, or Karpenter has not consolidated the empty node yet — %s", t.Cluster, rerun), names
 	}
-	return fmt.Sprintf(", serving %d model(s) on %s: %s — unload them first (model-manager's unload_model, or the cluster's Serving group) and %s and the models on them", len(models), t.Cluster, joinModels(models), rerun), names
+	return fmt.Sprintf(", serving %d model(s) on %s: %s — unload them first (model-manager's stop_serving_model, or the cluster's Serving group) and %s and the models on them", len(models), t.Cluster, joinModels(models), rerun), names
 }
 
 // clusterFacts reads what the pool release needs: the pins from the

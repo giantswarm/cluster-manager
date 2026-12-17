@@ -729,7 +729,7 @@ func servedModelsGuard(ctx context.Context, t target) error {
 		return &ErrRefused{Reason: fmt.Sprintf("cannot tell whether models are served on %s (%v): re-run once you may list its inference services, or pass force to remove the serving slice regardless", t.Cluster, err)}
 	}
 	if len(models) > 0 {
-		return &ErrRefused{Reason: fmt.Sprintf("%d model(s) are served on %s (%s): unload them first (model-manager's unload_model, or the cluster's Serving group), or pass force to remove the serving slice with them", len(models), t.Cluster, joinModels(models))}
+		return &ErrRefused{Reason: fmt.Sprintf("%d model(s) are served on %s (%s): unload them first (model-manager's stop_serving_model, or the cluster's Serving group), or pass force to remove the serving slice with them", len(models), t.Cluster, joinModels(models))}
 	}
 	return nil
 }
