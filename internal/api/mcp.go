@@ -193,7 +193,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 
 	s.AddTool(mcp.NewTool(ToolDeleteNodePool,
 		tooldescmcpgo.Describe("Delete a GPU node pool create_node_pool created, idle nodes first; with the cluster's last pool, its model serving too.",
-			"Refused while a node of the pool is busy unless force, naming each busy node and the models to unload first with model-manager's unload_model, and while a served model waits for a node of this pool. "+
+			"Refused while a node of the pool is busy unless force, naming each busy node and the models to unload first with model-manager's stop_serving_model, and while a served model waits for a node of this pool. "+
 				"Does not wait for the instances to terminate: list_node_pools shows them. With a pool that is not the last, the backend registration is re-written for the pools left. "+
 				"A re-run once the pool is gone names what it left; forced, removes its NodeClaims."),
 		clusterArg(),
@@ -240,7 +240,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 	s.AddTool(mcp.NewTool(ToolRemoveModelCache,
 		tooldescmcpgo.Describe("Remove a cluster's model cache: its hf-cache* storage claims, billed every month they exist, even with no pool left.",
 			"Where cluster-manager's serving slice mounts the cache, it is switched to serve without it first; every predictor then downloads its weights at each start. "+
-				"Refused while a pod mounts a claim to be removed (the refusal names the models to unload with model-manager's unload_model), when the cluster cannot be read as you, and where someone else provides serving."),
+				"Refused while a pod mounts a claim to be removed (the refusal names the models to unload with model-manager's stop_serving_model), when the cluster cannot be read as you, and where someone else provides serving."),
 		clusterArg(),
 		namespaceArg(),
 		mcp.WithString(argClaim, mcp.Description("One model cache claim to remove, by name (hf-cache, hf-cache-eu-central-1a); default every hf-cache* claim of the serving namespace")),

@@ -137,7 +137,7 @@ func TestRemoveModelCacheRefusedWhileMounted(t *testing.T) {
 	var refused *ErrRefused
 	require.True(t, errors.As(err, &refused))
 	assert.Equal(t, []string{"LLMInferenceService model-serving/qwen3-8b"}, refused.Refused.Models)
-	assert.Equal(t, "Unload the served model(s) with model-manager's unload_model and re-run: a claim a pod mounts is not deleted until the pod is gone.", refused.Refused.Hint)
+	assert.Equal(t, "Unload the served model(s) with model-manager's stop_serving_model and re-run: a claim a pod mounts is not deleted until the pod is gone.", refused.Refused.Hint)
 	assert.Equal(t, readFromCluster, refused.Refused.ReadFrom)
 	after := gazelleCluster(t, svc)
 	require.Len(t, after.Serving.Readiness.CacheClaims, 1, "nothing was written")

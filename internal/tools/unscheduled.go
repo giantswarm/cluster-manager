@@ -202,7 +202,7 @@ func eventWhen(ev *unstructured.Unstructured) string {
 // refusal names the waiting models and the idle nodes that go with the pool
 // once they are unloaded.
 func (s *Service) waitingGuard(ctx context.Context, t target, pool string, last bool, idle []*poolNode) error {
-	const rerun = "unload them first (model-manager's unload_model) and re-run, or pass force to delete the pool regardless"
+	const rerun = "unload them first (model-manager's stop_serving_model) and re-run, or pass force to delete the pool regardless"
 	models, err := detect.ServedModels(ctx, t.Reader)
 	if err != nil {
 		return &ErrRefused{Reason: fmt.Sprintf("node pool %s runs no busy node on %s, but whether a served model waits for one cannot be told (%v): a predictor Pending for a node of the pool would be stranded by the delete — re-run once you may list the cluster's inference services, or pass force to delete the pool regardless", pool, t.Cluster, err)}

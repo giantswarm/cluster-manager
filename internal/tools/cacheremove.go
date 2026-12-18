@@ -242,7 +242,7 @@ func heldRefusal(cluster string, held []claimHold) error {
 		}
 	}
 	slices.Sort(models)
-	hint := "Unload the served model(s) with model-manager's unload_model and re-run: a claim a pod mounts is not deleted until the pod is gone."
+	hint := "Unload the served model(s) with model-manager's stop_serving_model and re-run: a claim a pod mounts is not deleted until the pod is gone."
 	if len(models) == 0 {
 		hint = "Wait for the pods mounting the claim to finish, or remove them, and re-run: a claim a pod mounts is not deleted until the pod is gone."
 	}

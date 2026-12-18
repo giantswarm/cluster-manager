@@ -694,7 +694,7 @@ func isLLMISVCRelease(hr *unstructured.Unstructured) bool {
 }
 
 // ServedModel is one model served on a target: the serving object and the
-// model it serves, as model-manager names it (its unload_model takes the
+// model it serves, as model-manager names it (its stop_serving_model takes the
 // object's name or the model's id).
 type ServedModel struct {
 	Kind      string
