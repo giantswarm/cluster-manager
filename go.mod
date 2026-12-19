@@ -9,11 +9,11 @@ require (
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/giantswarm/gitops-commit v0.19.0
 	github.com/giantswarm/mcp-oauth v1.40.2
-	github.com/giantswarm/mcp-toolkit v0.22.0
+	github.com/giantswarm/mcp-toolkit v0.23.6
 	github.com/giantswarm/mcp-toolkit/k8s v0.6.0
 	github.com/giantswarm/mcp-toolkit/telemetry v0.3.0
 	github.com/go-jose/go-jose/v4 v4.1.9
-	github.com/mark3labs/mcp-go v1.9.0
+	github.com/mark3labs/mcp-go v1.10.0
 	github.com/mark3labs/mcp-go/otel v0.54.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/spf13/cobra v1.10.2
