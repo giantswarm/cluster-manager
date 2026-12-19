@@ -8,7 +8,7 @@ require (
 	filippo.io/age v1.4.0
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/giantswarm/gitops-commit v0.19.0
-	github.com/giantswarm/mcp-oauth v1.40.2
+	github.com/giantswarm/mcp-oauth v1.42.0
 	github.com/giantswarm/mcp-toolkit v0.22.0
 	github.com/giantswarm/mcp-toolkit/k8s v0.6.0
 	github.com/giantswarm/mcp-toolkit/telemetry v0.3.0
@@ -140,6 +140,7 @@ require (
 	github.com/emicklei/go-restful/v3 v3.13.0 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
+	github.com/giantswarm/pagekit v0.4.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-openapi/jsonpointer v1.0.1 // indirect
@@ -174,7 +175,7 @@ require (
 	github.com/prometheus/procfs v0.23.0 // indirect
 	github.com/spf13/cast v1.7.1 // indirect
 	github.com/spf13/pflag v1.0.10 // indirect
-	github.com/valkey-io/valkey-go v1.0.80 // indirect
+	github.com/valkey-io/valkey-go v1.0.81 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
