@@ -336,9 +336,10 @@ func (e *appEdit) fitVersion(spec *compose.AppDeploymentSpec) error {
 // and the version settings.
 var keptFields = map[string]bool{"spec.values": true, "spec.ref": true}
 
-// droppedFields are the paths of what the live object's spec sets and the
-// rendered one does not: an edit writes the rendered spec whole, so each of
-// them would be lost. Maps are compared key by key, anything else whole.
+// droppedFields are the leaf paths of what the live object's spec sets and
+// the rendered one does not: an edit writes the rendered spec whole, so each
+// of them would be lost. Maps are walked key by key (a map the rendered spec
+// lacks as empty, so the paths name leaves), anything else compared whole.
 func droppedFields(live, rendered map[string]any, path string, out *[]string) {
 	for k, v := range live {
 		p := path + "." + k
@@ -346,14 +347,14 @@ func droppedFields(live, rendered map[string]any, path string, out *[]string) {
 			continue
 		}
 		r, ok := rendered[k]
-		if !ok {
-			*out = append(*out, p)
+		lm, lok := v.(map[string]any)
+		if lok && len(lm) > 0 {
+			rm, _ := r.(map[string]any)
+			droppedFields(lm, rm, p, out)
 			continue
 		}
-		lm, lok := v.(map[string]any)
-		rm, rok := r.(map[string]any)
-		if lok && rok {
-			droppedFields(lm, rm, p, out)
+		if !ok {
+			*out = append(*out, p)
 		}
 	}
 }
@@ -369,8 +370,16 @@ func (e *appEdit) keepsEverything(objs []*unstructured.Unstructured) error {
 			}
 			ls, _, _ := unstructured.NestedMap(live.Object, "spec")
 			rs, _, _ := unstructured.NestedMap(o.Object, "spec")
-			var lost []string
-			droppedFields(ls, rs, "spec", &lost)
+			var found, lost []string
+			droppedFields(ls, rs, "spec", &found)
+			// What the API server defaults the live object carries and the
+			// rendered one gets back on the update: not lost.
+			defaults := serverDefaults[live.GetAPIVersion()+"/"+live.GetKind()]
+			for _, path := range found {
+				if !serverDefaulted(defaults, path, live, o) {
+					lost = append(lost, path)
+				}
+			}
 			if len(lost) > 0 {
 				sort.Strings(lost)
 				return &ErrRefused{Reason: fmt.Sprintf("%s %s/%s sets %s, which cluster-manager does not render: an edit would drop it, so cluster-manager does not edit it", live.GetKind(), live.GetNamespace(), live.GetName(), strings.Join(lost, ", "))}

@@ -388,3 +388,34 @@ func TestDeployAppRefusesAnEditThatDropsFields(t *testing.T) {
 		})
 	}
 }
+
+// TestDeployAppEditsAsTheAPIServerStoresIt: the fields the API server
+// defaults on Flux's objects are on every live deployment and never refuse
+// an edit; the same field at another value does.
+func TestDeployAppEditsAsTheAPIServerStoresIt(t *testing.T) {
+	l, svc := appLab(t)
+	_, err := svc.DeployApp(context.Background(), hello(false))
+	require.NoError(t, err)
+	src := getApp(t, l, "OCIRepository", helloRelease)
+	require.NoError(t, unstructured.SetNestedField(src.Object, "generic", "spec", "provider"))
+	require.NoError(t, unstructured.SetNestedField(src.Object, "60s", "spec", "timeout"))
+	_, err = l.installation.Resource(compose.OCIRepositoryGVR).Namespace("org-acme").Update(context.Background(), src, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	hr := getApp(t, l, "HelmRelease", helloRelease)
+	require.NoError(t, unstructured.SetNestedField(hr.Object, "background", "spec", "uninstall", "deletionPropagation"))
+	_, err = l.installation.Resource(HelmReleaseGVR).Namespace("org-acme").Update(context.Background(), hr, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	edit := hello(true)
+	edit.Update = true
+	out, err := svc.DeployApp(context.Background(), edit)
+	require.NoError(t, err)
+	assert.Equal(t, "unchanged", appActions(out)["OCIRepository/"+helloRelease])
+
+	require.NoError(t, unstructured.SetNestedField(hr.Object, "foreground", "spec", "uninstall", "deletionPropagation"))
+	_, err = l.installation.Resource(HelmReleaseGVR).Namespace("org-acme").Update(context.Background(), hr, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	_, err = svc.DeployApp(context.Background(), edit)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "spec.uninstall.deletionPropagation")
+}
