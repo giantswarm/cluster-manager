@@ -141,11 +141,15 @@ Flux applies the merge.
   from git is edited only in its file in cluster-manager's directory, through the Kustomization
   that lands that directory; any other is changed where it is. An edit that gives secret values or
   a registry credential replaces the Secret's file; one that gives none leaves the file alone. A
-  kept Secret that only lives on the installation stays there, and the answer says so.
+  kept Secret that only lives on the installation stays there, and the answer says so. Every object
+  of the deployment that Flux applies from git must come from its own file in that directory, or a
+  second copy would break the Kustomization's build. The labels and annotations of the objects in
+  the files an edit replaces stay, under the rendered ones; values SOPS encrypted are not kept.
 - **New deployments.** A release file the base already carries, with no HelmRelease on the
   installation yet, refuses the call: the deployment was merged and not applied yet, or the name is
   taken.
-- **Deletes.** The removal pull request removes the release's file and its secret files. A release
+- **Deletes.** The removal pull request removes the release's file and the deployment's secret
+  files the base carries, whether or not Flux has applied them yet. A release
   landed in mode `apply` is not in the repository and is deleted in mode `apply`. A Secret of the
   deployment that only lives on the installation is kept, and the answer says to delete it in
   mode `apply` once the release is gone. Where the Kustomization prunes, the merge deletes the

@@ -1,12 +1,15 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/giantswarm/gitops-commit/layout"
 	"github.com/giantswarm/gitops-commit/manifest"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/giantswarm/cluster-manager/internal/compose"
@@ -49,8 +52,17 @@ func (s *Service) commitApp(ctx context.Context, dyn dynamic.Interface, c *unstr
 	}
 	ns, name := c.GetNamespace(), spec.Name
 	dir := loc.directory()
+	base := map[string][]byte{}
+	read := func(p string) ([]byte, error) {
+		if raw, ok := base[p]; ok {
+			return raw, nil
+		}
+		raw, err := readBase(ctx, remote, loc, p)
+		base[p] = raw
+		return raw, err
+	}
 	releaseFile := dir.ObjectFile("HelmRelease", name)
-	inBase, err := readBase(ctx, remote, loc, releaseFile)
+	inBase, err := read(releaseFile)
 	if err != nil {
 		return err
 	}
@@ -78,13 +90,33 @@ func (s *Service) commitApp(ctx context.Context, dyn dynamic.Interface, c *unstr
 			return err
 		}
 		switch {
-		case ks != "" && ks != loc.kustomization:
+		case ks == "":
+		case ks != loc.kustomization:
 			return &ErrRefused{Reason: fmt.Sprintf("%s %s/%s is applied from git by Flux Kustomization %s, not by %s, which lands cluster-manager's directory of the cluster: change it where it is", obj.GetKind(), ns, obj.GetName(), ks, loc.kustomization)}
-		case ks != "" && obj.GetKind() == "HelmRelease" && inBase == nil:
-			return &ErrRefused{Reason: fmt.Sprintf("HelmRelease %s/%s is applied from git, but not from %s on %s: cluster-manager edits only the files of its own directory — change it where it is", ns, name, releaseFile, loc.Branch)}
+		default:
+			// Applied by that Kustomization: from its own file there, or a
+			// second copy would break the Kustomization's build.
+			own := dir.ObjectFile(obj.GetKind(), obj.GetName())
+			raw, err := read(own)
+			if err != nil {
+				return err
+			}
+			if raw == nil {
+				return &ErrRefused{Reason: fmt.Sprintf("%s %s/%s is applied from git, but not from %s on %s: cluster-manager edits only the files of its own directory — change it where it is", obj.GetKind(), ns, obj.GetName(), own, loc.Branch)}
+			}
 		}
 	}
 
+	// The files replace those of the base whole: what their objects carry
+	// in metadata beyond the rendered objects stays, as mode apply keeps
+	// it on the live objects.
+	for _, obj := range objs {
+		raw, err := read(dir.ObjectFile(obj.GetKind(), obj.GetName()))
+		if err != nil {
+			return err
+		}
+		keepFileMeta(obj, raw)
+	}
 	files, err := releaseFiles(dir, objs)
 	if err != nil {
 		return err
@@ -176,28 +208,38 @@ func (s *Service) commitDeleteApp(ctx context.Context, dyn dynamic.Interface, c 
 	} else if raw == nil {
 		return &ErrRefused{Reason: fmt.Sprintf("app deployment %s is not in %s (no %s on %s): it was landed in mode apply — delete it with mode apply", name, loc.Repository, releaseFile, loc.Branch)}
 	}
-	var remove []string
+	// The base decides which files go: the release's, and each of the
+	// deployment's secret files it carries, whether or not Flux applied
+	// them yet. The inventory only says what lives outside git.
+	remove := []string{releaseFile}
+	inBase := map[string]bool{}
+	for _, secret := range []string{compose.AppValuesSecretName(name), compose.AppPullSecretName(name)} {
+		p := dir.ObjectFile(kindSecret, secret)
+		raw, err := readBase(ctx, remote, loc, p)
+		if err != nil {
+			return err
+		}
+		if raw != nil {
+			remove = append(remove, p)
+			inBase[secret] = true
+			setSecretStatus(out.App, name, secret, secretInPullRequest)
+		}
+	}
 	var pruned []*unstructured.Unstructured
 	for _, t := range targets {
 		ks := inGitOf[t.obj]
-		if ks == "" {
-			// Only on the installation: the merge does not remove it.
-			if t.obj.GetKind() == kindSecret {
-				out.Warnings = append(out.Warnings, fmt.Sprintf("Secret %s/%s is on the installation only, not in git: once the release is gone, delete_app_deployment in mode apply deletes it", ns, t.obj.GetName()))
-				setSecretStatus(out.App, name, t.obj.GetName(), secretKept)
-			}
-			continue
-		}
-		if ks != loc.kustomization {
+		if ks != "" && ks != loc.kustomization {
 			return &ErrRefused{Reason: fmt.Sprintf("%s %s/%s is applied from git by Flux Kustomization %s, not by %s, which lands cluster-manager's directory of the cluster: remove it where it is", t.obj.GetKind(), ns, t.obj.GetName(), ks, loc.kustomization)}
 		}
-		if t.obj.GetKind() == kindSecret {
-			remove = append(remove, dir.ObjectFile(kindSecret, t.obj.GetName()))
-			setSecretStatus(out.App, name, t.obj.GetName(), secretInPullRequest)
-		} else {
-			remove = append(remove, releaseFile)
+		if t.obj.GetKind() == kindSecret && !inBase[t.obj.GetName()] {
+			// Only on the installation: the merge does not remove it.
+			out.Warnings = append(out.Warnings, fmt.Sprintf("Secret %s/%s is on the installation only, not in git: once the release is gone, delete_app_deployment in mode apply deletes it", ns, t.obj.GetName()))
+			setSecretStatus(out.App, name, t.obj.GetName(), secretKept)
+			continue
 		}
-		pruned = append(pruned, t.obj)
+		if ks != "" {
+			pruned = append(pruned, t.obj)
+		}
 	}
 	plan, err := planCommit(ctx, remote, loc, nil, dedupe(remove), appSecrets)
 	if err != nil {
@@ -234,4 +276,38 @@ func setSecretStatus(info *AppDeploymentInfo, release, secret, status string) {
 	case compose.AppPullSecretName(release):
 		info.PullSecret = status
 	}
+}
+
+// keepFileMeta keeps under obj's labels and annotations those its object in
+// the file raw carries: a file's object of the same kind and name. A value
+// SOPS encrypted is not kept: only the file's recipients could read it.
+func keepFileMeta(obj *unstructured.Unstructured, raw []byte) {
+	if raw == nil {
+		return
+	}
+	dec := k8syaml.NewYAMLOrJSONDecoder(bytes.NewReader(raw), 4096)
+	for {
+		doc := map[string]any{}
+		if err := dec.Decode(&doc); err != nil {
+			return
+		}
+		was := &unstructured.Unstructured{Object: doc}
+		if was.GetKind() != obj.GetKind() || was.GetName() != obj.GetName() {
+			continue
+		}
+		obj.SetLabels(mergedMeta(plainMeta(was.GetLabels()), obj.GetLabels()))
+		obj.SetAnnotations(mergedMeta(plainMeta(was.GetAnnotations()), obj.GetAnnotations()))
+		return
+	}
+}
+
+// plainMeta is meta without the values SOPS encrypted.
+func plainMeta(meta map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range meta {
+		if !strings.HasPrefix(v, "ENC[") {
+			out[k] = v
+		}
+	}
+	return out
 }

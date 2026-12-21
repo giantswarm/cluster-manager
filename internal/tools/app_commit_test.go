@@ -288,3 +288,68 @@ func kustomizationListing(name string, ids ...string) *unstructured.Unstructured
 		"status":   map[string]any{"inventory": map[string]any{"entries": entries}},
 	}}
 }
+
+// TestDeleteAppCommitRemovesWhatTheBaseCarries: the files to remove come
+// from the base, not from what Flux applied: a release merged into git and
+// not applied yet loses its file and its secret file.
+func TestDeleteAppCommitRemovesWhatTheBaseCarries(t *testing.T) {
+	_, fake, svc := appCommitLab(t, map[string][]byte{helloFile: []byte("# merged\n"), helloValuesFile: []byte("# encrypted\n")})
+	in := hello(false)
+	in.SecretValues = map[string]any{"apiKey": "s-key"}
+	_, err := svc.DeployApp(context.Background(), in)
+	require.NoError(t, err)
+
+	out, err := svc.DeleteApp(asPerson(context.Background()), DeleteAppInput{Cluster: "wc1", Name: helloRelease, Mode: ModeCommit})
+	require.NoError(t, err)
+	require.Len(t, fake.PullRequests(), 1, "something to commit")
+	removed := map[string]bool{}
+	for _, f := range out.Commit.Files {
+		if f.Action == fileRemove {
+			removed[f.Path] = true
+		}
+	}
+	assert.Equal(t, map[string]bool{helloFile: true, helloValuesFile: true}, removed)
+	assert.Equal(t, secretInPullRequest, out.App.ValuesSecret)
+	assert.Empty(t, out.Warnings)
+}
+
+// TestDeployAppCommitRefusesASecondCopy: an object of the deployment the
+// Kustomization applies from another file than its own is refused: a second
+// copy would break the Kustomization's build.
+func TestDeployAppCommitRefusesASecondCopy(t *testing.T) {
+	l, fake, svc := appCommitLab(t, nil)
+	in := hello(false)
+	in.RegistryUsername, in.RegistryPassword = "reader", helloPassword
+	_, err := svc.DeployApp(context.Background(), in)
+	require.NoError(t, err)
+	inFleet(t, l, [2]string{"Secret", helloRelease + "-pull"})
+
+	edit := in
+	edit.Mode, edit.Update = ModeCommit, true
+	_, err = svc.DeployApp(asPerson(context.Background()), edit)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Secret org-acme/wc1-hello-pull is applied from git, but not from "+helloPullFile)
+	assert.Empty(t, fake.PullRequests())
+}
+
+// TestDeployAppCommitKeepsTheFilesMetadata: an edit keeps the labels and
+// annotations the release's file carries beyond the rendered objects.
+func TestDeployAppCommitKeepsTheFilesMetadata(t *testing.T) {
+	landed := "apiVersion: helm.toolkit.fluxcd.io/v2\nkind: HelmRelease\nmetadata:\n  name: wc1-hello\n  namespace: org-acme\n  annotations:\n    kustomize.toolkit.fluxcd.io/prune: disabled\n  labels:\n    team: blue\n"
+	l, fake, svc := appCommitLab(t, map[string][]byte{helloFile: []byte(landed)})
+	_, err := svc.DeployApp(context.Background(), hello(false))
+	require.NoError(t, err)
+	inFleet(t, l, [2]string{"HelmRelease", helloRelease}, [2]string{"OCIRepository", helloRelease})
+
+	edit := hello(false)
+	edit.Mode, edit.Update = ModeCommit, true
+	edit.Values = map[string]any{"replicas": int64(3)}
+	_, err = svc.DeployApp(asPerson(context.Background()), edit)
+	require.NoError(t, err)
+	prs := fake.PullRequests()
+	require.Len(t, prs, 1)
+	release := string(fake.Files(fleet, prs[0].Head)[helloFile])
+	assert.Contains(t, release, "kustomize.toolkit.fluxcd.io/prune: disabled")
+	assert.Contains(t, release, "team: blue")
+	assert.Contains(t, release, compose.LabelDeployment+": wc1-hello", "the rendered labels too")
+}
