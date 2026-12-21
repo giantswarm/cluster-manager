@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"testing"
 
@@ -20,7 +21,7 @@ const (
 	helloRelease = "wc1-hello"
 	// The secrets of the tests: neither may appear in any answer or error.
 	helloPassword = "s3cret-password"
-	helloSecret   = "s3cret-api-key"
+	helloSecret   = "hidden-value"
 )
 
 // helloSchema wants replicas a small integer and apiKey letters and dashes.
@@ -232,7 +233,7 @@ func TestDeployAppUpdate(t *testing.T) {
 	// The fake keeps stringData; the API server turns it into data.
 	secret := getApp(t, l, "Secret", helloRelease+"-values")
 	unstructured.RemoveNestedField(secret.Object, "stringData")
-	require.NoError(t, unstructured.SetNestedField(secret.Object, "YXBpS2V5OiBzLWtleQo=", "data", "values.yaml"))
+	require.NoError(t, unstructured.SetNestedField(secret.Object, base64.StdEncoding.EncodeToString([]byte("apiKey: s-key\n")), "data", "values.yaml"))
 	_, err = l.installation.Resource(compose.SecretGVR).Namespace("org-acme").Update(context.Background(), secret, metav1.UpdateOptions{})
 	require.NoError(t, err)
 
