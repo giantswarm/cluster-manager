@@ -193,6 +193,8 @@ func TestAppDeploymentRefusals(t *testing.T) {
 		{"bad custom range", func(s *AppDeploymentSpec) { s.Policy, s.Range = UpgradeCustom, "not a range" }, "version range"},
 		{"range without custom", func(s *AppDeploymentSpec) { s.Policy, s.Range = UpgradePatch, ">=1.0.0" }, "only taken with the custom"},
 		{"filter with a pin", func(s *AppDeploymentSpec) { s.SemverFilter = "x" }, "applies to a range"},
+		{"range with a pin", func(s *AppDeploymentSpec) { s.Range = ">=1.0.0" }, "taken with the upgrade policy custom"},
+		{"pre-releases with a pin", func(s *AppDeploymentSpec) { s.IncludePrereleases = true }, "applies to a range"},
 		{"bad filter", func(s *AppDeploymentSpec) { s.Policy, s.SemverFilter = UpgradeMajor, "(" }, "semver filter"},
 		{"the operator's name", func(s *AppDeploymentSpec) { s.Name = OperatorReleaseName("demo") }, "GPU operator release"},
 		{"the slice's name", func(s *AppDeploymentSpec) { s.Name = SliceReleaseName("demo") }, "Agent Platform slice release"},
@@ -241,4 +243,63 @@ func TestAppRangesStopBeforeTheNextMajor(t *testing.T) {
 			assert.Error(t, err, "%s must not admit %s", rng, v)
 		}
 	}
+}
+
+// TestAppDeploymentKeepsSecrets: an edit that keeps the Secrets references
+// them without rendering them; keeping and giving at once is refused.
+func TestAppDeploymentKeepsSecrets(t *testing.T) {
+	s := appSpec()
+	s.KeepValuesSecret, s.KeepPullSecret = true, true
+	objs, err := AppDeployment(s)
+	require.NoError(t, err)
+	require.Len(t, objs, 2, "no Secret rendered")
+	src := byKind(objs, "OCIRepository", s.Name)
+	ref, _, _ := unstructured.NestedString(src.Object, "spec", "secretRef", "name")
+	assert.Equal(t, "demo-hello-pull", ref)
+	hr := byKind(objs, "HelmRelease", s.Name)
+	from, _, _ := unstructured.NestedSlice(hr.Object, "spec", "valuesFrom")
+	assert.Len(t, from, 1)
+
+	s.SecretValues = map[string]any{"k": "v"}
+	s.Pull = &RegistryCredential{Username: "u", Password: "p"}
+	_, err = AppDeployment(s)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "either kept or given")
+}
+
+// TestValidateAppValues: the chart's defaults under the values under the
+// secret values; a secret value's violation is not quoted; a chart without
+// a schema checks nothing.
+func TestValidateAppValues(t *testing.T) {
+	chart := &registry.Chart{Ref: registry.Ref{Host: "h", Path: "charts/x"}, Version: "1.0.0", Files: map[string][]byte{
+		"values.yaml":        []byte("token: abc\n"),
+		"values.schema.json": []byte(`{"type":"object","properties":{"token":{"type":"string","pattern":"^[a-z]+$"},"replicas":{"type":"integer"}}}`),
+	}}
+	require.NoError(t, ValidateAppValues(chart, map[string]any{"replicas": 2}, nil))
+	err := ValidateAppValues(chart, map[string]any{"replicas": "two"}, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "/replicas")
+	err = ValidateAppValues(chart, nil, map[string]any{"token": "TOP-SECRET"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "/token: a secret value does not match the schema (not shown)")
+	assert.NotContains(t, err.Error(), "TOP-SECRET")
+	err = ValidateAppValues(chart, map[string]any{"token": "Not-Secret"}, nil)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "not shown", "an inline value is reported as the schema says")
+
+	// A secret value inside a list is not quoted either.
+	chart.Files["values.schema.json"] = []byte(`{"type":"object","properties":{"tokens":{"type":"array","items":{"type":"string","pattern":"^[a-z]+$"}},"replicas":{"type":"integer","maximum":5}}}`)
+	err = ValidateAppValues(chart, nil, map[string]any{"tokens": []any{"TOP-SECRET"}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "/tokens/0: a secret value does not match the schema (not shown)")
+	assert.NotContains(t, err.Error(), "TOP-SECRET")
+
+	// helm-controller merges spec.values over spec.valuesFrom: the inline
+	// value is what installs, and what is checked.
+	err = ValidateAppValues(chart, map[string]any{"replicas": 9}, map[string]any{"replicas": 2})
+	require.Error(t, err, "Flux installs 9")
+	require.NoError(t, ValidateAppValues(chart, map[string]any{"replicas": 2}, map[string]any{"replicas": 9}))
+
+	delete(chart.Files, "values.schema.json")
+	require.NoError(t, ValidateAppValues(chart, map[string]any{"replicas": "two"}, nil))
 }

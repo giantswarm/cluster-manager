@@ -336,6 +336,14 @@
                                                 "Block"
                                             ]
                                         },
+                                        "deploy_app": {
+                                            "type": "string",
+                                            "enum": [
+                                                "Allow",
+                                                "Ask",
+                                                "Block"
+                                            ]
+                                        },
                                         "disable_model_serving": {
                                             "type": "string",
                                             "enum": [

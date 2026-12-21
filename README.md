@@ -17,6 +17,7 @@ the tools report and change it. [Write tools](docs/write-tools.md) covers `dryRu
 `commit` modes, the time budget of an apply and the order of a teardown. [Chart registries](docs/registries.md)
 covers the registries cluster-manager reads charts from, their credentials, and the tools that read
 an app chart's versions, default values and values schema.
+[App deployments](docs/app-deployments.md) covers `deploy_app`.
 
 ### A workload cluster's prerequisites
 
