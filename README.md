@@ -1,22 +1,12 @@
 # cluster-manager
 
-OAuth client registration: CIMD is enabled by default. DCR is deprecated by MCP
-2026-07-28 and remains a compatibility fallback. See
-[registration, consent, egress and TLS configuration](docs/oauth-client-registration.md).
-
-
 [![CircleCI](https://dl.circleci.com/status-badge/img/gh/giantswarm/cluster-manager/tree/main.svg?style=shield)](https://dl.circleci.com/status-badge/redirect/gh/giantswarm/cluster-manager/tree/main)
 
-The Agent Platform's MCP-only cluster write surface: node pools first
-([giantswarm/giantswarm#37637](https://github.com/giantswarm/giantswarm/issues/37637),
-epic [giantswarm/giantswarm#37639](https://github.com/giantswarm/giantswarm/issues/37639)).
-
-cluster-manager is the third sibling of `cluster-manager` and `agent-manager`: a Go MCP server
-(streamable HTTP, an mcp-oauth resource server) registered with muster by its own `MCPServer`
-CR. Agents call its tools through muster, and so does the Dev Portal — as the signed-in person.
-Every Kubernetes call is presented to the API server with the caller's forwarded IdP token
-(`forwardToken`), so the caller's RBAC governs what a tool may read or write. There is no REST
-API.
+cluster-manager lets agents and people on the Agent Platform create and remove workload clusters,
+GPU node pools and model serving on a Giant Swarm installation. It is a Go MCP server, registered
+with muster, which agents and the Dev Portal call on behalf of the signed-in person. Every
+Kubernetes call is made with the caller's own token, so the caller's RBAC decides what a tool may
+read or change. There is no REST API.
 
 ## Tools
 
