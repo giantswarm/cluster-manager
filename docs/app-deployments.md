@@ -2,8 +2,9 @@
 
 `deploy_app` deploys a catalog chart to a workload cluster, or edits such a deployment.
 `list_app_deployments` and `get_app_deployment` read a cluster's deployments, and
-`delete_app_deployment` removes one. The writes land the objects as the caller (mode `apply`);
-mode `commit` follows in a later release.
+`delete_app_deployment` removes one. The writes land the objects as the caller (mode `apply`), or
+open a pull request as the caller in the repository that owns the cluster (mode `commit`, see
+[Commit mode](#commit-mode) below).
 
 ## What it writes
 
@@ -80,8 +81,8 @@ releases (the GPU operator, the serving slice, the node pools) are left out. Eac
   as `custom`;
 - the installed chart version (helm-controller's history), readiness and suspension;
 - `gitOps`, the Flux Kustomization that applies it from git, when one does;
-- `editable`: whether `deploy_app` edits it and `delete_app_deployment` deletes it in mode
-  `apply`, with the reason when not. A release applied from git is not editable live. An edit
+- `editable` and `modes`: whether `deploy_app` edits it and `delete_app_deployment` deletes it,
+  and in which modes (see [Commit mode](#commit-mode)), with the reason when not. An edit
   checks more than the listing does: it is still refused when the live objects set a field
   cluster-manager does not render. A release whose source or Flux owner the caller cannot read
   is listed as not editable, with the reason; the others are listed as usual.
@@ -118,6 +119,50 @@ and the error. A re-run once the HelmRelease is gone finds the deployment's left
 name and deletes those labelled as the deployment's. Like `deploy_app`,
 `delete_app_deployment` asks the person before it runs (`approval.tools.delete_app_deployment:
 Ask`).
+
+## Commit mode
+
+In mode `commit`, `deploy_app` and `delete_app_deployment` open one pull request as the caller, with
+the caller's GitHub grant, in the repository whose Flux Kustomization owns the cluster, as
+`create_node_pool` does (see [Commit mode](commit-mode.md)). Nothing is written on the installation:
+Flux applies the merge.
+
+- **Files.** The deployment lives in `<path>/cluster-manager/` of that Kustomization:
+  `<release>.yaml` holds the OCIRepository and the HelmRelease, and each Secret has a file of its
+  own, `<release>-values-secret.enc.yaml` and `<release>-pull-secret.enc.yaml`, encrypted with SOPS
+  for the age recipients the repository's `.sops.yaml` names. A repository that cannot take them
+  encrypted is refused. The directory's `kustomization.yaml` lists the files. Files in git carry no
+  ownerReference to the live Cluster.
+- **Checks.** The same as mode apply, with the server-side dry run of the objects as their files
+  carry them. A Kustomization that substitutes from ConfigMaps or Secrets is refused before the
+  grant is fetched. An object of the deployment's name that is not its own refuses the commit, as in
+  mode apply: Flux would overwrite it after the merge.
+- **Edits.** A release applied live is put into git by an edit in mode `commit`. A release applied
+  from git is edited only in its file in cluster-manager's directory, through the Kustomization
+  that lands that directory; any other is changed where it is. An edit that gives secret values or
+  a registry credential replaces the Secret's file; one that gives none leaves the file alone. A
+  kept Secret that only lives on the installation stays there, and the answer says so. Every object
+  of the deployment that Flux applies from git must come from its own file in that directory, or a
+  second copy would break the Kustomization's build. The labels and annotations of the objects in
+  the files an edit replaces stay, under the rendered ones; values SOPS encrypted are not kept.
+- **New deployments.** A release file the base already carries, with no HelmRelease on the
+  installation yet, refuses the call: the deployment was merged and not applied yet, or the name is
+  taken.
+- **Deletes.** The removal pull request removes the release's file and the deployment's secret
+  files the base carries, whether or not Flux has applied them yet. A release
+  landed in mode `apply` is not in the repository and is deleted in mode `apply`. A Secret of the
+  deployment that only lives on the installation is kept, and the answer says to delete it in
+  mode `apply` once the release is gone. Where the Kustomization prunes, the merge deletes the
+  HelmRelease and helm-controller uninstalls the chart. Where it does not, the objects stay after
+  the merge, and `commit.liveSteps` says to remove them with mode `apply`.
+- **Answer.** `commit` names the repository, base, directory, Kustomization, branch, files and the
+  pull request. A dry run shows the plain files' content, never a secret file's. `app.valuesSecret`
+  and `app.pullSecret` say `pull-request` for a Secret whose file the pull request writes or
+  removes.
+
+`list_app_deployments` gives each deployment's `modes`: `apply` and `commit` for one applied live
+where the server offers commit mode, `commit` alone for one applied from git by the Kustomization
+that lands cluster-manager's directory of the cluster. The call checks that its file is there.
 
 ## Secrets
 

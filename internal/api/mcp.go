@@ -114,7 +114,7 @@ type Modes struct {
 
 // commitTools are the tools that take mode commit; every other write lands
 // in mode apply only.
-var commitTools = []string{ToolCreateCluster, ToolDeleteCluster, ToolCreateNodePool, ToolDeleteNodePool}
+var commitTools = []string{ToolCreateCluster, ToolDeleteCluster, ToolCreateNodePool, ToolDeleteNodePool, ToolDeployApp, ToolDeleteAppDeployment}
 
 // NewMCPServer builds the MCP server exposing the tools. Results are JSON
 // text.
@@ -324,7 +324,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 		mcp.WithString(argRegistryUsername, mcp.Description("Username Flux pulls a private chart with, kept in the deployment's pull Secret")),
 		mcp.WithString(argRegistryPassword, mcp.Description("Password or token for registryUsername. Omitted on an edit: the pull Secret stays as it is")),
 		mcp.WithBoolean(argUpdate, mcp.DefaultBool(false), mcp.Description("Edit the existing deployment of the name")),
-		modeArg(applyOnly("land the objects as you, refused for a release Flux applies from git")),
+		modeArg("apply: land the objects as you, refused for a release Flux applies from git; commit: open the pull request as you, Secrets encrypted"),
 		dryRunArg("Render, check and compare only; nothing is written"),
 		mcp.WithIdempotentHintAnnotation(true),
 		mcp.WithDestructiveHintAnnotation(false),
@@ -357,7 +357,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 		clusterArg(),
 		namespaceArg(),
 		mcp.WithString(argName, mcp.Required(), mcp.Description("Release name, as list_app_deployments names it")),
-		modeArg(applyOnly("remove the objects as you, refused for a release Flux applies from git")),
+		modeArg("apply: remove the objects as you, refused for a release Flux applies from git; commit: open the removal pull request as you"),
 		dryRunArg("List what would be deleted; nothing is deleted"),
 		mcp.WithDestructiveHintAnnotation(true),
 		mcp.WithIdempotentHintAnnotation(true),

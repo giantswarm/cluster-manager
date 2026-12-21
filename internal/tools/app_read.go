@@ -45,9 +45,14 @@ type AppDeployment struct {
 	// namespace/name; empty for a release applied live.
 	GitOps string `json:"gitOps,omitempty"`
 	// Editable says whether deploy_app edits it and delete_app_deployment
-	// deletes it in mode apply; Reason says why not.
-	Editable bool   `json:"editable"`
-	Reason   string `json:"reason,omitempty"`
+	// deletes it, Modes in which modes; Reason says why not. A release
+	// applied live is edited in mode apply, or in mode commit, which puts it
+	// into git; one applied from git only in mode commit, and only through
+	// the Kustomization that lands cluster-manager's directory of the
+	// cluster (the call checks its file is there).
+	Editable bool     `json:"editable"`
+	Modes    []string `json:"modes,omitempty"`
+	Reason   string   `json:"reason,omitempty"`
 }
 
 // AppDeploymentDetail is get_app_deployment's answer: the deployment with
@@ -102,12 +107,13 @@ func (s *Service) ListAppDeployments(ctx context.Context, cluster, namespace str
 			releases = append(releases, &list.Items[i])
 		}
 	}
+	commitKs := s.commitKustomization(ctx, dyn, c)
 	out := &AppDeployments{Cluster: c.GetName(), Namespace: ns, Deployments: make([]AppDeployment, len(releases))}
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(8)
 	for i, hr := range releases {
 		g.Go(func() error {
-			d, err := readAppDeployment(gctx, dyn, hr, c.GetName())
+			d, err := readAppDeployment(gctx, dyn, hr, c.GetName(), commitKs)
 			if err != nil {
 				return err
 			}
@@ -142,7 +148,7 @@ func (s *Service) GetAppDeployment(ctx context.Context, cluster, namespace, rele
 	if err != nil {
 		return nil, fmt.Errorf("get HelmRelease %s/%s: %w", ns, release, err)
 	}
-	d, err := readAppDeployment(ctx, dyn, hr, c.GetName())
+	d, err := readAppDeployment(ctx, dyn, hr, c.GetName(), s.commitKustomization(ctx, dyn, c))
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +156,7 @@ func (s *Service) GetAppDeployment(ctx context.Context, cluster, namespace, rele
 	out.Values, _, _ = unstructured.NestedMap(hr.Object, "spec", "values")
 	if from, _, _ := unstructured.NestedSlice(hr.Object, "spec", "valuesFrom"); len(from) > 0 {
 		ref, _ := from[0].(map[string]any)
-		if kind, _ := ref["kind"].(string); kind == "Secret" && len(from) == 1 {
+		if kind, _ := ref["kind"].(string); kind == kindSecret && len(from) == 1 {
 			out.ValuesSecret, _ = ref["name"].(string)
 		}
 		if out.ValuesSecret == compose.AppValuesSecretName(release) {
@@ -234,7 +240,7 @@ func chartSource(hr *unstructured.Unstructured) string {
 // readAppDeployment reads the release, its source and whether it is applied
 // from git, and decides its editability. A read that fails makes the
 // deployment not editable, with the reason, rather than failing the list.
-func readAppDeployment(ctx context.Context, dyn dynamic.Interface, hr *unstructured.Unstructured, cluster string) (*AppDeployment, error) {
+func readAppDeployment(ctx context.Context, dyn dynamic.Interface, hr *unstructured.Unstructured, cluster, commitKs string) (*AppDeployment, error) {
 	ns, name := hr.GetNamespace(), hr.GetName()
 	d := &AppDeployment{Release: name, Namespace: ns, Cluster: cluster, ManagedByClusterManager: compose.BelongsTo(hr, name)}
 	d.TargetNamespace, _, _ = unstructured.NestedString(hr.Object, "spec", "targetNamespace")
@@ -278,12 +284,38 @@ func readAppDeployment(ctx context.Context, dyn dynamic.Interface, hr *unstructu
 		}
 	case ks != "":
 		d.GitOps = ks
-		if d.Reason == "" {
-			d.Reason = fmt.Sprintf("HelmRelease %s/%s is applied from git by Flux Kustomization %s: change it in the git repository", ns, name, ks)
-		}
 	}
-	d.Editable = d.Reason == ""
+	switch {
+	case d.Reason != "":
+	case ks == "":
+		d.Modes = []string{ModeApply}
+		if commitKs != "" {
+			d.Modes = append(d.Modes, ModeCommit)
+		}
+	case ks == commitKs:
+		d.Modes = []string{ModeCommit}
+	case commitKs == "":
+		d.Reason = fmt.Sprintf("HelmRelease %s/%s is applied from git by Flux Kustomization %s: change it in the git repository", ns, name, ks)
+	default:
+		d.Reason = fmt.Sprintf("HelmRelease %s/%s is applied from git by Flux Kustomization %s, not by %s, which lands cluster-manager's directory of the cluster: change it where it is", ns, name, ks, commitKs)
+	}
+	d.Editable = len(d.Modes) > 0
 	return d, nil
+}
+
+// commitKustomization is the Flux Kustomization that lands
+// cluster-manager's directory of the cluster in mode commit, empty where
+// this server offers no commit mode or the cluster is not reconciled from
+// git.
+func (s *Service) commitKustomization(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured) string {
+	if !s.CommitAvailable() {
+		return ""
+	}
+	loc, err := commitLocationOf(ctx, dyn, c)
+	if err != nil {
+		return ""
+	}
+	return loc.kustomization
 }
 
 // readFailure says why a read failed: the API server's reason where it

@@ -38,7 +38,12 @@ type DeleteAppInput struct {
 // is left of the deployment's own labelled objects.
 func (s *Service) DeleteApp(ctx context.Context, in DeleteAppInput) (*WriteResult, error) {
 	start := time.Now()
-	if err := s.checkMode(in.Mode, false); err != nil {
+	if err := s.checkMode(in.Mode, true); err != nil {
+		return nil, err
+	}
+	// Commit mode: the person's grant before anything is read.
+	ctx, err := s.authorizeCommit(ctx, in.Mode)
+	if err != nil {
 		return nil, err
 	}
 	k, err := s.clients(ctx)
@@ -56,7 +61,7 @@ func (s *Service) DeleteApp(ctx context.Context, in DeleteAppInput) (*WriteResul
 	if err != nil {
 		return nil, err
 	}
-	out := &WriteResult{Cluster: c.GetName(), Namespace: ns, Release: name, Mode: ModeApply, DryRun: in.DryRun,
+	out := &WriteResult{Cluster: c.GetName(), Namespace: ns, Release: name, Mode: in.Mode, DryRun: in.DryRun,
 		App: &AppDeploymentInfo{Release: name, Namespace: ns, ValuesSecret: secretNone, PullSecret: secretNone}}
 
 	var targets []appTarget
@@ -131,23 +136,43 @@ func (s *Service) DeleteApp(ctx context.Context, in DeleteAppInput) (*WriteResul
 		if len(left) == 0 {
 			return nil, notFound
 		}
+		if in.Mode == ModeCommit {
+			return nil, &ErrRefused{Reason: fmt.Sprintf("HelmRelease %s/%s is gone: delete what is left of the deployment with mode apply", ns, name)}
+		}
 		targets = left
 	}
 
 	var plans []deletePlan
+	inGitOf := map[*unstructured.Unstructured]string{}
 	for _, t := range targets {
 		if !t.ours(name, adopt) {
 			return nil, &ErrRefused{Reason: fmt.Sprintf("%s %s/%s %s, not app deployment %s: cluster-manager never deletes it", t.obj.GetKind(), ns, t.obj.GetName(), ownerDescription(t.obj), name)}
 		}
-		if ks, err := inGit(ctx, dyn, t.obj); err != nil {
+		ks, err := inGit(ctx, dyn, t.obj)
+		if err != nil {
 			return nil, err
-		} else if ks != "" {
-			return nil, &ErrRefused{Reason: fmt.Sprintf("%s %s/%s is applied from git by Flux Kustomization %s: remove the deployment from the git repository, or Flux would apply it again", t.obj.GetKind(), ns, t.obj.GetName(), ks)}
+		}
+		inGitOf[t.obj] = ks
+		if ks != "" && in.Mode != ModeCommit {
+			return nil, &ErrRefused{Reason: fmt.Sprintf("%s %s/%s is applied from git by Flux Kustomization %s: remove the deployment from the git repository (mode commit), or Flux would apply it again", t.obj.GetKind(), ns, t.obj.GetName(), ks)}
 		}
 		plans = append(plans, deletePlan{
 			res: dyn.Resource(t.gvr).Namespace(ns),
 			act: ObjectAction{APIVersion: t.obj.GetAPIVersion(), Kind: t.obj.GetKind(), Name: t.obj.GetName(), Namespace: ns},
 		})
+	}
+	if in.Mode == ModeCommit {
+		// The commit decides what happens to them; a shared one stays kept.
+		for _, status := range []*string{&out.App.ValuesSecret, &out.App.PullSecret} {
+			if *status == secretDeleted || *status == actionWouldDelete {
+				*status = secretNone
+			}
+		}
+		if err := s.commitDeleteApp(ctx, dyn, c, name, targets, inGitOf, out, in.DryRun); err != nil {
+			return nil, err
+		}
+		logApplied(ctx, "delete_app_deployment", out, start, 0)
+		return out, nil
 	}
 	if err := deletePlanned(ctx, plans, in.DryRun, out); err != nil {
 		// Some may be gone already, the release first: say which, and
@@ -158,7 +183,7 @@ func (s *Service) DeleteApp(ctx context.Context, in DeleteAppInput) (*WriteResul
 			out.Objects = append(out.Objects, act)
 		}
 		for _, act := range out.Objects {
-			if act.Action != actionPending || act.Kind != "Secret" {
+			if act.Action != actionPending || act.Kind != kindSecret {
 				continue
 			}
 			if act.Name == compose.AppPullSecretName(name) {

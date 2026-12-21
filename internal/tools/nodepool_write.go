@@ -1259,7 +1259,7 @@ func (s *Service) checkMode(mode string, commits bool) error {
 	case mode == ModeApply:
 		return nil
 	case mode == ModeCommit && !commits:
-		return &ErrRefused{Reason: "mode commit covers create_cluster, delete_cluster, create_node_pool and delete_node_pool; this tool lands its objects in mode apply only"}
+		return &ErrRefused{Reason: "mode commit covers create_cluster, delete_cluster, create_node_pool, delete_node_pool, deploy_app and delete_app_deployment; this tool lands its objects in mode apply only"}
 	case mode == ModeCommit && !s.CommitAvailable():
 		return &ErrRefused{Reason: "mode commit (a pull request opened as you) is not offered by this server: it cannot reach your GitHub authorization (chart value github.enabled) — use mode apply"}
 	case mode == ModeCommit:
@@ -2013,7 +2013,7 @@ func parseVersion(v string) ([3]int, error) {
 // redacted is the manifest as the tool returns it: a Secret's values, in
 // data and stringData, replaced by the keys they carry.
 func redacted(obj *unstructured.Unstructured) map[string]any {
-	if obj.GetKind() != "Secret" {
+	if obj.GetKind() != kindSecret {
 		return obj.Object
 	}
 	cp := obj.DeepCopy()
