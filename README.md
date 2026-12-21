@@ -4,7 +4,7 @@
 
 cluster-manager lets agents and people on the Agent Platform create and remove workload clusters,
 GPU node pools and model serving on a Giant Swarm installation. It is a Go MCP server, registered
-with muster, which agents and the Dev Portal call on behalf of the signed-in person. Every
+with muster, which agents and the portal call on behalf of the signed-in person. Every
 Kubernetes call is made with the caller's own token, so the caller's RBAC decides what a tool may
 read or change. There is no REST API.
 
@@ -87,6 +87,10 @@ MCPServer's `requiredAudiences`; any other audience is refused with 401. The cha
 follow mcp-oauth's layout for MCP servers (`oauth.resourceServer`, `oauth.authorizationServer`);
 the earlier `oauth.*` keys still work for one more release and the release notes name each one
 that is set.
+
+OAuth client registration uses CIMD by default, with DCR as a deprecated fallback; see
+[OAuth client registration](docs/oauth-client-registration.md) for registration, consent, egress
+and TLS configuration.
 
 Upgrading: see [UPGRADE.md](UPGRADE.md) for what each release asks of an operator.
 
