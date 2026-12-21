@@ -211,7 +211,7 @@ Only where list_app_deployments says it is editable. Every object must be the de
     },
     "mode": {
       "default": "apply",
-      "description": "apply: remove the objects as you, refused for a release Flux applies from git; commit is refused here (get_info modes.commitTools)",
+      "description": "apply: remove the objects as you, refused for a release Flux applies from git; commit: open the removal pull request as you",
       "enum": [
         "apply",
         "commit"
@@ -359,7 +359,7 @@ Writes an OCIRepository and a HelmRelease in the cluster's org namespace. The re
     },
     "mode": {
       "default": "apply",
-      "description": "apply: land the objects as you, refused for a release Flux applies from git; commit is refused here (get_info modes.commitTools)",
+      "description": "apply: land the objects as you, refused for a release Flux applies from git; commit: open the pull request as you, Secrets encrypted",
       "enum": [
         "apply",
         "commit"

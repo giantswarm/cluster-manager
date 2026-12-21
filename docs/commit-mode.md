@@ -36,6 +36,8 @@ you what Kubernetes would refuse you.
 | `delete_cluster` | — | the backend registrations; where the organization's Kustomization prunes, also the cluster's Flux Kustomization and, unless its `spec.deletionPolicy` orphans them, every object its inventory lists |
 | `create_node_pool` | the releases and the backend registration | the shared backend registration it retires; where the Kustomization prunes, the stale values Secret the pull request removes |
 | `delete_node_pool` | the backend registration | the objects removed live and the shared backend registration it retires; where the Kustomization prunes, also the releases the pull request removes |
+| `deploy_app` | the deployment's OCIRepository, HelmRelease and Secrets as their files carry them | — |
+| `delete_app_deployment` | — | where the Kustomization prunes, the objects whose files the pull request removes |
 
 A refusal names each refused object; nothing is written and no pull request is opened. Where the
 Kustomization does not prune, the merge deletes nothing: mode apply checks the deletion when it
@@ -47,7 +49,7 @@ Flux fills each `${...}` in the files that a Kustomization applies with the valu
 `spec.postBuild.substituteFrom`: ConfigMaps and Secrets that you may not be able to read. A file
 that commit mode writes for you there could carry such a value into the objects that Flux applies.
 
-So `create_node_pool` and `create_cluster` in mode commit refuse a commit target whose Kustomization
+So `create_node_pool`, `create_cluster` and `deploy_app` in mode commit refuse a commit target whose Kustomization
 sets `spec.postBuild.substituteFrom` to anything but nothing, null or an empty list: for a node pool
 the Kustomization that lists the cluster, for a new cluster the one that lists the `Organization`.
 The refusal names the Kustomization and comes on a dry run too, before the call fetches your GitHub
@@ -55,7 +57,7 @@ grant and before anything is written. The way out is to remove `spec.postBuild.s
 that Kustomization, or to use mode apply for objects that Flux does not apply from git yet.
 
 - Inline `spec.postBuild.substitute` values are the Kustomization's own: they are allowed.
-- `delete_node_pool` and `delete_cluster` are not refused: a removal writes no text of yours into
+- `delete_node_pool`, `delete_cluster` and `delete_app_deployment` are not refused: a removal writes no text of yours into
   git, and a refusal would keep the objects there.
 - `list_clusters` still names the commit target of such a cluster (`commitTarget`); `create_node_pool`
   in mode commit refuses it.

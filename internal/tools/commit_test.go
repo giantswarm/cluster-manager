@@ -204,7 +204,7 @@ func TestCreateNodePoolCommitRefusals(t *testing.T) {
 	assert.Empty(t, fakePGP.PullRequests())
 
 	_, err = svc.EnableModelServing(ctx, ModelServingInput{Cluster: "wc1", Mode: ModeCommit})
-	assertRefused(t, err, "mode commit covers create_cluster, delete_cluster, create_node_pool and delete_node_pool; this tool lands its objects in mode apply only")
+	assertRefused(t, err, "mode commit covers create_cluster, delete_cluster, create_node_pool, delete_node_pool, deploy_app and delete_app_deployment; this tool lands its objects in mode apply only")
 }
 
 // TestCommitAsksForTheGrant: with the grant fetched per call, a commit

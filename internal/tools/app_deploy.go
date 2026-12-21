@@ -113,7 +113,7 @@ const (
 // error.
 func (s *Service) DeployApp(ctx context.Context, in DeployAppInput) (*WriteResult, error) {
 	start := time.Now()
-	if err := s.checkMode(in.Mode, false); err != nil {
+	if err := s.checkMode(in.Mode, true); err != nil {
 		return nil, err
 	}
 	ref, err := registry.ParseRef(in.Chart)
@@ -141,6 +141,18 @@ func (s *Service) DeployApp(ctx context.Context, in DeployAppInput) (*WriteResul
 	name := in.Name
 	if name == "" {
 		name = compose.DefaultAppReleaseName(c.GetName(), ref)
+	}
+	// Commit mode: the target first, read on the installation, so that a
+	// refused one is refused without the person's grant; then the grant,
+	// before anything else is read.
+	var loc commitLocation
+	if in.Mode == ModeCommit {
+		if loc, err = appWriteLocation(ctx, dyn, c, name); err != nil {
+			return nil, err
+		}
+	}
+	if ctx, err = s.authorizeCommit(ctx, in.Mode); err != nil {
+		return nil, err
 	}
 	spec := compose.AppDeploymentSpec{
 		Cluster:            compose.Cluster{Name: c.GetName(), Namespace: c.GetNamespace(), UID: string(c.GetUID())},
@@ -206,13 +218,20 @@ func (s *Service) DeployApp(ctx context.Context, in DeployAppInput) (*WriteResul
 	info.SchemaChecked = schema != nil
 	info.Adopted = edit != nil && edit.adopt
 
+	out := &WriteResult{Cluster: c.GetName(), Namespace: c.GetNamespace(), Release: name, Mode: in.Mode, DryRun: in.DryRun, ChartVersion: info.Resolves, App: info}
+	if in.Mode == ModeCommit {
+		if err := s.commitApp(ctx, dyn, c, loc, objs, edit, spec, in, out); err != nil {
+			return nil, err
+		}
+		logApplied(ctx, "deploy_app", out, start, 0)
+		return out, nil
+	}
 	// The installation's own verdict on the objects, as the caller, before
 	// anything is written: admission (Kyverno's flux-multi-tenancy among
 	// it), the CRDs' schemas, the caller's RBAC.
 	if err := dryRunApp(ctx, k, objs); err != nil {
 		return nil, err
 	}
-	out := &WriteResult{Cluster: c.GetName(), Mode: in.Mode, DryRun: in.DryRun, ChartVersion: info.Resolves, App: info}
 	budget := s.budget(ctx, start, 0)
 	if err := applyAllWith(ctx, dyn, objs, in.DryRun, out, budget, appPlanner(name, edit)); err != nil {
 		return nil, err
@@ -488,11 +507,12 @@ func dryRunApp(ctx context.Context, k Clients, objs []*unstructured.Unstructured
 	return err
 }
 
-// appPlanner decides each object of an app deployment: create when absent,
-// update when it is the deployment's own — labelled for it, or one of the
-// adopted deployment's objects —, refused otherwise: an object of the name
-// that belongs to something else, a Secret above all, is never overwritten.
-func appPlanner(release string, edit *appEdit) planner {
+// appOwnership is the rule an object of an app deployment must meet where
+// it exists: it is the deployment's own — labelled for it, or one of the
+// adopted deployment's objects. An object of the name that belongs to
+// something else, a Secret above all, is never overwritten, neither live
+// nor by a file Flux applies after the merge.
+func appOwnership(release string, edit *appEdit) func(obj, existing *unstructured.Unstructured) error {
 	adopted := map[string]bool{}
 	if edit != nil && edit.adopt {
 		adopted["HelmRelease/"+release] = true
@@ -504,6 +524,18 @@ func appPlanner(release string, edit *appEdit) planner {
 			adopted["Secret/"+edit.pullSecret] = true
 		}
 	}
+	return func(obj, existing *unstructured.Unstructured) error {
+		if compose.BelongsTo(existing, release) || adopted[obj.GetKind()+"/"+obj.GetName()] {
+			return nil
+		}
+		return &ErrRefused{Reason: fmt.Sprintf("%s %s/%s exists and is not app deployment %s's (%s): cluster-manager never overwrites it — choose another release name", obj.GetKind(), obj.GetNamespace(), obj.GetName(), release, ownerDescription(existing))}
+	}
+}
+
+// appPlanner decides each object of an app deployment in mode apply: create
+// when absent, update when appOwnership allows it, refused otherwise.
+func appPlanner(release string, edit *appEdit) planner {
+	owns := appOwnership(release, edit)
 	return func(ctx context.Context, dyn dynamic.Interface, obj *unstructured.Unstructured) (applyPlan, error) {
 		p, err := newApplyPlan(dyn, obj)
 		if err != nil {
@@ -516,10 +548,10 @@ func appPlanner(release string, edit *appEdit) planner {
 			return p, nil
 		case err != nil:
 			return p, fmt.Errorf("get %s %s/%s: %w", obj.GetKind(), obj.GetNamespace(), obj.GetName(), err)
-		case compose.BelongsTo(existing, release) || adopted[obj.GetKind()+"/"+obj.GetName()]:
-			return p, p.against(ctx, dyn, existing)
-		default:
-			return p, &ErrRefused{Reason: fmt.Sprintf("%s %s/%s exists and is not app deployment %s's (%s): cluster-manager never overwrites it — choose another release name", obj.GetKind(), obj.GetNamespace(), obj.GetName(), release, ownerDescription(existing))}
 		}
+		if err := owns(obj, existing); err != nil {
+			return p, err
+		}
+		return p, p.against(ctx, dyn, existing)
 	}
 }

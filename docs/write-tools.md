@@ -2,7 +2,8 @@
 
 Every write tool takes `dryRun` (the rendered manifests, or on a re-run the difference) and
 `mode: apply | commit`. `apply` lands the objects on the installation as the caller. `commit`
-(`create_cluster`, `delete_cluster`, `create_node_pool` and `delete_node_pool`) opens the pull
+(`create_cluster`, `delete_cluster`, `create_node_pool`, `delete_node_pool`, `deploy_app` and
+`delete_app_deployment`) opens the pull
 request as the caller in the git repository that owns the cluster, or for a new cluster its
 organization, instead — see [Commit mode](commit-mode.md).
 

@@ -34,9 +34,9 @@ const helloSchema = `{
   }
 }`
 
-// appLab is the lab with the hello chart in the registry (1.0.0, 1.1.0,
-// 1.2.0-rc.1 and 2.0.0) and gsoci.azurecr.io allowed.
-func appLab(t *testing.T) (*lab, *Service) {
+// appOptions are the hello chart in the registry (1.0.0, 1.1.0, 1.2.0-rc.1
+// and 2.0.0) and gsoci.azurecr.io allowed.
+func appOptions(t *testing.T) []Option {
 	t.Helper()
 	charts := &fakeCharts{}
 	for _, v := range []string{"1.0.0", "1.1.0", "1.2.0-rc.1", "2.0.0"} {
@@ -48,8 +48,14 @@ func appLab(t *testing.T) (*lab, *Service) {
 	}
 	allowed, err := registry.NewAllowList([]string{registry.DefaultRegistry})
 	require.NoError(t, err)
+	return []Option{WithChartReader(charts), WithRegistries(allowed)}
+}
+
+// appLab is the lab with appOptions.
+func appLab(t *testing.T) (*lab, *Service) {
+	t.Helper()
 	l := newLab(t, "installation.yaml")
-	return l, l.service(Config{Installation: "gazelle"}, WithChartReader(charts), WithRegistries(allowed))
+	return l, l.service(Config{Installation: "gazelle"}, appOptions(t)...)
 }
 
 func hello(dryRun bool) DeployAppInput {
@@ -183,7 +189,7 @@ func TestDeployAppRefusals(t *testing.T) {
 		{"range matching nothing", func(in *DeployAppInput) { in.Version, in.Policy = "3.0.0", "major" }, "no tag satisfies"},
 		{"values against the schema", func(in *DeployAppInput) { in.Values = map[string]any{"replicas": int64(9)} }, "/replicas"},
 		{"no target namespace", func(in *DeployAppInput) { in.TargetNamespace = "" }, "target namespace"},
-		{"mode commit", func(in *DeployAppInput) { in.Mode = ModeCommit }, "mode commit covers"},
+		{"mode commit unoffered", func(in *DeployAppInput) { in.Mode = ModeCommit }, "is not offered by this server"},
 		{"update without a deployment", func(in *DeployAppInput) { in.Update = true }, "app deployment org-acme/wc1-hello"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
