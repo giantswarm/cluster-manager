@@ -1,0 +1,303 @@
+package compose
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+
+	"github.com/Masterminds/semver/v3"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"sigs.k8s.io/yaml"
+
+	"github.com/giantswarm/cluster-manager/internal/registry"
+)
+
+// An app deployment is a catalog chart deployed to a workload cluster: an
+// OCIRepository and a HelmRelease in the cluster's org namespace on the
+// installation, delivered into the cluster through its kubeconfig Secret,
+// with at most one values Secret and, for a chart in a private registry, the
+// deployment's own pull Secret.
+const (
+	// LabelDeployment marks every object of one app deployment with the
+	// deployment's release name: what tells the deployment's Secrets from
+	// another one's of the same name.
+	LabelDeployment = "app.giantswarm.io/deployment"
+
+	// AppValuesSecretSuffix and AppPullSecretSuffix name the deployment's
+	// values Secret and pull Secret after its release.
+	AppValuesSecretSuffix = "-values"
+	AppPullSecretSuffix   = "-pull"
+
+	// MaxReleaseName is Helm's limit on a release name.
+	MaxReleaseName = 53
+
+	// dockerConfigKey is the key of a docker-registry Secret.
+	dockerConfigKey = ".dockerconfigjson"
+)
+
+// UpgradePolicy is how far an app deployment follows new chart versions
+// without a change: not at all (the exact tag), to the next patch, minor or
+// major version, or along a range the caller writes.
+type UpgradePolicy string
+
+const (
+	UpgradeNone   UpgradePolicy = "none"
+	UpgradePatch  UpgradePolicy = "patch"
+	UpgradeMinor  UpgradePolicy = "minor"
+	UpgradeMajor  UpgradePolicy = "major"
+	UpgradeCustom UpgradePolicy = "custom"
+)
+
+// UpgradePolicies are the policies in the order a person reads them.
+var UpgradePolicies = []UpgradePolicy{UpgradeNone, UpgradePatch, UpgradeMinor, UpgradeMajor, UpgradeCustom}
+
+// AppDeploymentSpec is what an app deployment is composed from.
+type AppDeploymentSpec struct {
+	// Cluster is the workload cluster: its name and org namespace, and in
+	// apply mode its UID, for the ownerReference that removes the
+	// deployment with the cluster.
+	Cluster Cluster
+	// Name is the release name, also the name of the HelmRelease and the
+	// OCIRepository.
+	Name string
+	// Chart is the chart's location, `oci://<registry>/<repository>`.
+	Chart registry.Ref
+	// Version is the chart version deployed first: the tag pinned with
+	// UpgradeNone, the floor of the range otherwise.
+	Version string
+	// Policy is the upgrade policy; empty is UpgradeNone.
+	Policy UpgradePolicy
+	// Range is the semver range of UpgradeCustom, written as Flux reads it.
+	Range string
+	// SemverFilter is an optional regular expression on the tags a range
+	// picks from (the OCIRepository's `spec.ref.semverFilter`).
+	SemverFilter string
+	// IncludePrereleases lets a range pick pre-release versions: the floor
+	// gets a pre-release part (`-0`), which a semver range needs to admit
+	// them.
+	IncludePrereleases bool
+	// TargetNamespace is the namespace in the workload cluster the chart
+	// installs into, created when missing.
+	TargetNamespace string
+	// Values are the inline values; empty renders none.
+	Values map[string]any
+	// SecretValues are the values kept in the deployment's values Secret,
+	// read through valuesFrom; empty renders no Secret.
+	SecretValues map[string]any
+	// Pull is the registry credential Flux pulls the chart with, kept in the
+	// deployment's pull Secret; nil for a public chart.
+	Pull *RegistryCredential
+}
+
+// AppValuesSecretName names the values Secret of a deployment.
+func AppValuesSecretName(release string) string { return release + AppValuesSecretSuffix }
+
+// AppPullSecretName names the pull Secret of a deployment.
+func AppPullSecretName(release string) string { return release + AppPullSecretSuffix }
+
+// ChartName is the chart's name: the last segment of its repository.
+func ChartName(ref registry.Ref) string { return path.Base(ref.Path) }
+
+// DefaultAppReleaseName is the release name a deployment gets unless the
+// person names it: the cluster's and the chart's, joined.
+func DefaultAppReleaseName(cluster string, chart registry.Ref) string {
+	return cluster + "-" + ChartName(chart)
+}
+
+// Validate checks the spec before anything is composed; each problem is
+// named, so a caller can fix them in one go.
+func (s AppDeploymentSpec) Validate() error {
+	var errs []error
+	if s.Cluster.Name == "" || s.Cluster.Namespace == "" {
+		errs = append(errs, errors.New("the workload cluster and its namespace are required"))
+	}
+	if msgs := validation.IsDNS1123Label(s.Name); len(msgs) > 0 {
+		errs = append(errs, fmt.Errorf("release name %q: %s", s.Name, strings.Join(msgs, "; ")))
+	} else if len(s.Name) > MaxReleaseName {
+		errs = append(errs, fmt.Errorf("release name %q: at most %d characters (Helm's limit)", s.Name, MaxReleaseName))
+	}
+	if msgs := validation.IsDNS1123Label(s.TargetNamespace); len(msgs) > 0 {
+		errs = append(errs, fmt.Errorf("target namespace %q: %s", s.TargetNamespace, strings.Join(msgs, "; ")))
+	}
+	if s.Chart.Host == "" || s.Chart.Path == "" {
+		errs = append(errs, errors.New("the chart is required, as oci://<registry>/<repository>"))
+	}
+	if _, err := s.sourceRef(); err != nil {
+		errs = append(errs, err)
+	}
+	if s.Pull != nil && (s.Pull.Username == "" || s.Pull.Password == "") {
+		errs = append(errs, errors.New("a registry credential needs both a username and a password"))
+	}
+	return errors.Join(errs...)
+}
+
+// policy is the spec's upgrade policy, UpgradeNone when unset.
+func (s AppDeploymentSpec) policy() UpgradePolicy {
+	if s.Policy == "" {
+		return UpgradeNone
+	}
+	return s.Policy
+}
+
+// sourceRef is the OCIRepository's `spec.ref`, rendered as the legacy App
+// Deployment template rendered it: an exact tag, or a range from the version
+// (`~` for patches, `^` for minors — or `<1.0.0` from a 0.x version, where
+// `^` admits patches only —, `>=` for majors), with a `-0` floor when
+// pre-releases are included, and the custom range verbatim.
+func (s AppDeploymentSpec) sourceRef() (map[string]any, error) {
+	if s.Version == "" && s.policy() != UpgradeCustom {
+		return nil, errors.New("the chart version is required")
+	}
+	ref := map[string]any{}
+	if s.SemverFilter != "" {
+		if s.policy() == UpgradeNone {
+			return nil, errors.New("a semver filter applies to a range: choose an upgrade policy other than none")
+		}
+		if _, err := regexp.Compile(s.SemverFilter); err != nil {
+			return nil, fmt.Errorf("semver filter %q: %w", s.SemverFilter, err)
+		}
+		ref["semverFilter"] = s.SemverFilter
+	}
+	if s.policy() == UpgradeNone {
+		ref["tag"] = s.Version
+		return ref, nil
+	}
+	var rng string
+	switch s.policy() {
+	case UpgradeCustom:
+		rng = strings.TrimSpace(s.Range)
+		if rng == "" {
+			return nil, errors.New("the custom upgrade policy needs a version range")
+		}
+	case UpgradePatch, UpgradeMinor, UpgradeMajor:
+		if s.Range != "" {
+			return nil, fmt.Errorf("a version range is only taken with the custom upgrade policy, not %s", s.policy())
+		}
+		v, err := semver.NewVersion(s.Version)
+		if err != nil {
+			return nil, fmt.Errorf("chart version %q is not a semantic version, so it cannot start a range: pin it with the upgrade policy none", s.Version)
+		}
+		floor := s.Version
+		if s.IncludePrereleases && v.Prerelease() == "" {
+			floor += "-0"
+		}
+		switch s.policy() {
+		case UpgradePatch:
+			rng = "~" + floor
+		case UpgradeMinor:
+			if v.Major() == 0 {
+				rng = ">=" + floor + " <1.0.0"
+			} else {
+				rng = "^" + floor
+			}
+		default:
+			rng = ">=" + floor
+		}
+	default:
+		return nil, fmt.Errorf("upgrade policy %q: want one of %s", s.Policy, joinPolicies())
+	}
+	if _, err := semver.NewConstraint(rng); err != nil {
+		return nil, fmt.Errorf("version range %q: %w", rng, err)
+	}
+	ref["semver"] = rng
+	return ref, nil
+}
+
+func joinPolicies() string {
+	out := make([]string, len(UpgradePolicies))
+	for i, p := range UpgradePolicies {
+		out[i] = string(p)
+	}
+	return strings.Join(out, ", ")
+}
+
+// AppDeployment composes an app deployment: its OCIRepository, its
+// HelmRelease, and its values and pull Secrets when it has them. Every object
+// carries the deployment's label, the fleet's cluster label and
+// cluster-manager's managed-by label. The HelmRelease installs into the
+// target namespace of the workload cluster (created when missing) through
+// the cluster's kubeconfig Secret, which satisfies the `flux-multi-tenancy`
+// policy without a service account.
+func AppDeployment(s AppDeploymentSpec) ([]*unstructured.Unstructured, error) {
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	ref, err := s.sourceRef()
+	if err != nil {
+		return nil, err
+	}
+	meta := objectMeta(s.Cluster, AppLabels(s.Cluster.Name, s.Name, ChartName(s.Chart)))
+	var objs []*unstructured.Unstructured
+
+	sourceSpec := map[string]any{"interval": ReleaseInterval, "url": s.Chart.String(), "ref": ref}
+	if s.Pull != nil {
+		pull, err := pullSecret(s.Chart.Host, *s.Pull, meta(AppPullSecretName(s.Name)))
+		if err != nil {
+			return nil, err
+		}
+		sourceSpec["secretRef"] = map[string]any{"name": AppPullSecretName(s.Name)}
+		objs = append(objs, pull)
+	}
+	objs = append(objs, object(OCIRepositoryGVR, "OCIRepository", meta(s.Name), map[string]any{"spec": sourceSpec}))
+
+	spec := helmReleaseSpec(s.Name, false, s.Values)
+	if len(s.Values) == 0 {
+		delete(spec, "values")
+	}
+	spec["install"].(map[string]any)["createNamespace"] = true
+	spec["targetNamespace"], spec["storageNamespace"] = s.TargetNamespace, s.TargetNamespace
+	deliverThroughKubeconfig(spec, s.Cluster.Name)
+	if len(s.SecretValues) > 0 {
+		raw, err := yaml.Marshal(s.SecretValues)
+		if err != nil {
+			return nil, fmt.Errorf("encode secret values: %w", err)
+		}
+		objs = append(objs, object(SecretGVR, "Secret", meta(AppValuesSecretName(s.Name)), map[string]any{
+			"type":       "Opaque",
+			"stringData": map[string]any{ValuesSecretKey: string(raw)},
+		}))
+		spec["valuesFrom"] = []any{map[string]any{"kind": "Secret", "name": AppValuesSecretName(s.Name), "valuesKey": ValuesSecretKey}}
+	}
+	objs = append(objs, object(HelmReleaseGVR, "HelmRelease", meta(s.Name), map[string]any{"spec": spec}))
+	return objs, nil
+}
+
+// AppLabels are the labels of every object of one app deployment.
+func AppLabels(cluster, release, chart string) map[string]any {
+	return map[string]any{
+		LabelChartName:  chart,
+		LabelManagedBy:  ManagedBy,
+		LabelCluster:    cluster,
+		LabelDeployment: release,
+	}
+}
+
+// BelongsTo says whether obj is one of the given app deployment's objects:
+// cluster-manager's, labelled with the deployment's release name.
+func BelongsTo(obj *unstructured.Unstructured, release string) bool {
+	l := obj.GetLabels()
+	return l[LabelManagedBy] == ManagedBy && l[LabelDeployment] == release
+}
+
+// pullSecret is a docker-registry Secret with the one registry's credential,
+// the form source-controller reads through `spec.secretRef`.
+func pullSecret(host string, cred RegistryCredential, meta map[string]any) (*unstructured.Unstructured, error) {
+	auth := base64.StdEncoding.EncodeToString([]byte(cred.Username + ":" + cred.Password))
+	raw, err := json.Marshal(map[string]any{"auths": map[string]any{host: map[string]any{
+		"username": cred.Username,
+		"password": cred.Password,
+		"auth":     auth,
+	}}})
+	if err != nil {
+		return nil, fmt.Errorf("encode registry credential: %w", err)
+	}
+	return object(SecretGVR, "Secret", meta, map[string]any{
+		"type":       "kubernetes.io/dockerconfigjson",
+		"stringData": map[string]any{dockerConfigKey: string(raw)},
+	}), nil
+}
