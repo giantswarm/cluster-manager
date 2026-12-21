@@ -333,12 +333,13 @@ func TestDeployAppEditKeepsWhatItIsNotGiven(t *testing.T) {
 	assert.Equal(t, map[string]string{"OCIRepository/" + helloRelease: "unchanged", "HelmRelease/" + helloRelease: "unchanged"}, appActions(out))
 	assert.Equal(t, "^1.0.0", out.App.Semver)
 	assert.Equal(t, `^1\.`, out.App.SemverFilter)
+	assert.Equal(t, "minor", out.App.UpgradePolicy, "read back as the policy it came from")
 
 	// A new version without the policy is refused, not pinned.
 	edit.Version = "1.1.0"
 	_, err = svc.DeployApp(context.Background(), edit)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "follows the range ^1.0.0: give the upgradePolicy")
+	assert.Contains(t, err.Error(), "follows the range ^1.0.0 (upgradePolicy minor): give the upgradePolicy")
 
 	// New values keep the version settings.
 	edit.Version, edit.Values = "", map[string]any{"replicas": int64(3)}

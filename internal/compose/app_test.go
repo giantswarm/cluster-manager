@@ -303,3 +303,30 @@ func TestValidateAppValues(t *testing.T) {
 	delete(chart.Files, "values.schema.json")
 	require.NoError(t, ValidateAppValues(chart, map[string]any{"replicas": "two"}, nil))
 }
+
+// TestReadVersionSettings: every range deploy_app renders reads back as the
+// settings it came from; any other range as custom.
+func TestReadVersionSettings(t *testing.T) {
+	for _, in := range []VersionSettings{
+		{Version: "1.2.3", Policy: UpgradeNone},
+		{Version: "1.2.3", Policy: UpgradePatch},
+		{Version: "1.2.3", Policy: UpgradeMinor},
+		{Version: "0.4.0", Policy: UpgradeMinor},
+		{Version: "0.4.0", Policy: UpgradeMinor, IncludePrereleases: true},
+		{Version: "1.2.3", Policy: UpgradeMajor, IncludePrereleases: true},
+		{Version: "1.2.3", Policy: UpgradePatch, SemverFilter: `^1\.`},
+	} {
+		ref, err := AppDeploymentSpec{Version: in.Version, Policy: in.Policy, IncludePrereleases: in.IncludePrereleases, SemverFilter: in.SemverFilter}.sourceRef()
+		require.NoError(t, err)
+		got, ok := ReadVersionSettings(ref)
+		require.True(t, ok)
+		assert.Equal(t, in, got, "%v", ref)
+	}
+	for _, rng := range []string{">=1.0.0 <1.5.0", "1.x", "<2.0.0", ">=1.0.0-0 <1.0.0"} {
+		got, ok := ReadVersionSettings(map[string]any{"semver": rng})
+		require.True(t, ok)
+		assert.Equal(t, VersionSettings{Policy: UpgradeCustom, Range: rng}, got)
+	}
+	_, ok := ReadVersionSettings(map[string]any{"digest": "sha256:abc"})
+	assert.False(t, ok)
+}
