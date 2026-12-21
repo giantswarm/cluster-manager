@@ -320,6 +320,14 @@
                                                 "Block"
                                             ]
                                         },
+                                        "delete_app_deployment": {
+                                            "type": "string",
+                                            "enum": [
+                                                "Allow",
+                                                "Ask",
+                                                "Block"
+                                            ]
+                                        },
                                         "delete_cluster": {
                                             "type": "string",
                                             "enum": [
@@ -360,6 +368,14 @@
                                                 "Block"
                                             ]
                                         },
+                                        "get_app_deployment": {
+                                            "type": "string",
+                                            "enum": [
+                                                "Allow",
+                                                "Ask",
+                                                "Block"
+                                            ]
+                                        },
                                         "get_chart_default_values": {
                                             "type": "string",
                                             "enum": [
@@ -377,6 +393,14 @@
                                             ]
                                         },
                                         "get_info": {
+                                            "type": "string",
+                                            "enum": [
+                                                "Allow",
+                                                "Ask",
+                                                "Block"
+                                            ]
+                                        },
+                                        "list_app_deployments": {
                                             "type": "string",
                                             "enum": [
                                                 "Allow",

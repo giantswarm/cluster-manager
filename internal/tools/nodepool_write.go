@@ -1806,7 +1806,7 @@ func deleteIfOwned(ctx context.Context, dyn dynamic.Interface, gvr schema.GroupV
 	}
 	act := &ObjectAction{APIVersion: obj.GetAPIVersion(), Kind: obj.GetKind(), Name: name, Namespace: ns, Action: "delete"}
 	if dryRun {
-		act.Action = "would-delete"
+		act.Action = actionWouldDelete
 		return act, nil
 	}
 	if err := res.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
@@ -1820,7 +1820,7 @@ func deleteIfOwned(ctx context.Context, dyn dynamic.Interface, gvr schema.GroupV
 func deletePlanned(ctx context.Context, plans []deletePlan, dryRun bool, out *WriteResult) error {
 	for _, p := range plans {
 		act := p.act
-		act.Action = "would-delete"
+		act.Action = actionWouldDelete
 		if !dryRun {
 			if err := p.res.Delete(ctx, act.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 				return fmt.Errorf("delete %s %s/%s: %w", act.Kind, act.Namespace, act.Name, err)

@@ -1,7 +1,9 @@
 # App deployments
 
-`deploy_app` deploys a catalog chart to a workload cluster, or edits such a deployment. It lands
-the objects as the caller (mode `apply`); mode `commit` follows in a later release.
+`deploy_app` deploys a catalog chart to a workload cluster, or edits such a deployment.
+`list_app_deployments` and `get_app_deployment` read a cluster's deployments, and
+`delete_app_deployment` removes one. The writes land the objects as the caller (mode `apply`);
+mode `commit` follows in a later release.
 
 ## What it writes
 
@@ -65,6 +67,58 @@ A release of the name refuses the call unless `update: true`. An edit:
 A deployment the legacy App Deployment template wrote in this shape is edited too; its objects
 are adopted and carry cluster-manager's labels from then on (`app.adopted: true`).
 
+## Reading deployments
+
+`list_app_deployments` lists the HelmReleases in the cluster's org namespace that are delivered
+into the cluster through `<cluster>-kubeconfig`, whoever wrote them. cluster-manager's own
+releases (the GPU operator, the serving slice, the node pools) are left out. Each one has:
+
+- its chart: the OCIRepository's URL, or the chart source as the release names it;
+- its version settings as `deploy_app` takes them, read back from the OCIRepository in Flux's
+  precedence (a digest over a range over a tag). A range
+  `deploy_app` renders reads back as its policy, floor and `includePrereleases`; any other range
+  as `custom`;
+- the installed chart version (helm-controller's history), readiness and suspension;
+- `gitOps`, the Flux Kustomization that applies it from git, when one does;
+- `editable`: whether `deploy_app` edits it and `delete_app_deployment` deletes it in mode
+  `apply`, with the reason when not. A release applied from git is not editable live. An edit
+  checks more than the listing does: it is still refused when the live objects set a field
+  cluster-manager does not render. A release whose source or Flux owner the caller cannot read
+  is listed as not editable, with the reason; the others are listed as usual.
+
+`get_app_deployment` adds the inline values, the names of the values Secret and pull Secret, and
+the secret values with every value replaced by `<redacted>`. It reads the values Secret as the
+caller, and says why it doesn't show them when the caller may not read it.
+
+## Deleting
+
+`delete_app_deployment` takes a deployment that is editable and deletes, in this order:
+
+1. its HelmRelease: helm-controller uninstalls the chart from the cluster while the release's
+   finalizer runs. The tool doesn't wait for that, and `list_app_deployments` shows the release
+   until it is done;
+2. its OCIRepository;
+3. its pull Secret `<release>-pull` and its values Secret `<release>-values`.
+
+Every object must be the deployment's: labelled `app.giantswarm.io/deployment: <release>`, or,
+for a deployment cluster-manager did not write, carrying neither cluster-manager's nor another
+deployment's label. Otherwise nothing is deleted. A pull Secret the OCIRepository names under
+another name may be shared, so it is kept and the answer says so.
+
+The delete is refused when:
+
+- any object of the deployment is applied from git, not only the HelmRelease: Flux would apply it
+  again;
+- the HelmRelease is suspended: helm-controller removes a suspended release without uninstalling
+  the chart, so the app would keep running with nothing managing it. Resume it first.
+
+A delete that stops partway, for example when the caller may delete the release but not the
+Secrets, answers with `partial: true`: the objects already deleted, the ones left as `pending`,
+and the error. A re-run once the HelmRelease is gone finds the deployment's leftover objects by
+name and deletes those labelled as the deployment's. Like `deploy_app`,
+`delete_app_deployment` asks the person before it runs (`approval.tools.delete_app_deployment:
+Ask`).
+
 ## Secrets
 
 Secret values and the registry password never appear in the answer, in an error or in the log:
@@ -72,5 +126,5 @@ manifests show a Secret's keys only, and a schema violation of a secret value na
 without the value. On an edit that keeps the values Secret, cluster-manager reads it as the
 caller for the schema check.
 
-On the Agent Platform, `deploy_app` asks the person before it runs (`approval.tools.deploy_app:
-Ask`): chart text reaches agents through the chart tools, and it is the chart author's.
+On the Agent Platform, `deploy_app` and `delete_app_deployment` ask the person before they run
+(`approval.tools.<tool>: Ask`): chart text reaches agents through the chart tools, and it is the chart author's.

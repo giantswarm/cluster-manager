@@ -40,12 +40,15 @@ const (
 	ToolGetChartDefaultValues = "get_chart_default_values"
 	ToolGetChartValuesSchema  = "get_chart_values_schema"
 
-	ToolDeployApp = "deploy_app"
+	ToolDeployApp           = "deploy_app"
+	ToolListAppDeployments  = "list_app_deployments"
+	ToolGetAppDeployment    = "get_app_deployment"
+	ToolDeleteAppDeployment = "delete_app_deployment"
 )
 
 // ToolNames lists every tool the MCP server registers.
 func ToolNames() []string {
-	return []string{ToolGetInfo, ToolListClusters, ToolListReleases, ToolCreateCluster, ToolDeleteCluster, ToolListNodePools, ToolCreateNodePool, ToolDeleteNodePool, ToolEnableModelServing, ToolDisableModelServing, ToolRemoveModelCache, ToolListChartVersions, ToolGetChartDefaultValues, ToolGetChartValuesSchema, ToolDeployApp}
+	return []string{ToolGetInfo, ToolListClusters, ToolListReleases, ToolCreateCluster, ToolDeleteCluster, ToolListNodePools, ToolCreateNodePool, ToolDeleteNodePool, ToolEnableModelServing, ToolDisableModelServing, ToolRemoveModelCache, ToolListChartVersions, ToolGetChartDefaultValues, ToolGetChartValuesSchema, ToolDeployApp, ToolListAppDeployments, ToolGetAppDeployment, ToolDeleteAppDeployment}
 }
 
 const (
@@ -328,6 +331,39 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 		mcp.WithOpenWorldHintAnnotation(true),
 	), t.deployApp)
 
+	s.AddTool(mcp.NewTool(ToolListAppDeployments,
+		tooldescmcpgo.Describe("List the app deployments of a workload cluster: the HelmReleases delivered into it through its kubeconfig.",
+			"Each with its chart, version settings as deploy_app takes them, installed version, readiness, whether Flux applies it from git, "+
+				"and editable: whether deploy_app edits it and delete_app_deployment deletes it, with the reason when not. "+
+				"cluster-manager's own releases (GPU operator, serving slice, node pools) are left out."),
+		clusterArg(),
+		namespaceArg(),
+		readOnly(),
+	), t.listAppDeployments)
+
+	s.AddTool(mcp.NewTool(ToolGetAppDeployment,
+		tooldescmcpgo.Describe("Read one app deployment: chart, version settings, values, Secrets, readiness, ownership and whether it is editable.",
+			"The secret values show their keys, every value replaced by <redacted>; the registry credential is named, never shown."),
+		clusterArg(),
+		namespaceArg(),
+		mcp.WithString(argName, mcp.Required(), mcp.Description("Release name, as list_app_deployments names it")),
+		readOnly(),
+	), t.getAppDeployment)
+
+	s.AddTool(mcp.NewTool(ToolDeleteAppDeployment,
+		tooldescmcpgo.Describe("Delete an app deployment: its HelmRelease, which uninstalls the chart from the cluster, its source and its Secrets.",
+			"Only where list_app_deployments says it is editable. Every object must be the deployment's own, or nothing is deleted; "+
+				"a pull Secret shared under another name is kept. Does not wait for the uninstall."),
+		clusterArg(),
+		namespaceArg(),
+		mcp.WithString(argName, mcp.Required(), mcp.Description("Release name, as list_app_deployments names it")),
+		modeArg(applyOnly("remove the objects as you, refused for a release Flux applies from git")),
+		dryRunArg("List what would be deleted; nothing is deleted"),
+		mcp.WithDestructiveHintAnnotation(true),
+		mcp.WithIdempotentHintAnnotation(true),
+		mcp.WithOpenWorldHintAnnotation(true),
+	), t.deleteAppDeployment)
+
 	return s
 }
 
@@ -383,6 +419,54 @@ func (h *handlers) deployApp(ctx context.Context, req mcp.CallToolRequest) (*mcp
 		return errResult(err), nil
 	}
 	return jsonResult(result)
+}
+
+func (h *handlers) listAppDeployments(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	cluster, err := req.RequireString(argCluster)
+	if err != nil {
+		return errResult(err), nil
+	}
+	out, err := h.svc.ListAppDeployments(ctx, cluster, req.GetString(argNamespace, ""))
+	if err != nil {
+		return errResult(err), nil
+	}
+	return jsonResult(out)
+}
+
+func (h *handlers) getAppDeployment(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	cluster, err := req.RequireString(argCluster)
+	if err != nil {
+		return errResult(err), nil
+	}
+	name, err := req.RequireString(argName)
+	if err != nil {
+		return errResult(err), nil
+	}
+	out, err := h.svc.GetAppDeployment(ctx, cluster, req.GetString(argNamespace, ""), name)
+	if err != nil {
+		return errResult(err), nil
+	}
+	return jsonResult(out)
+}
+
+func (h *handlers) deleteAppDeployment(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	in := tools.DeleteAppInput{
+		Namespace: req.GetString(argNamespace, ""),
+		Mode:      req.GetString(argMode, tools.ModeApply),
+		DryRun:    req.GetBool(argDryRun, false),
+	}
+	var err error
+	if in.Cluster, err = req.RequireString(argCluster); err != nil {
+		return errResult(err), nil
+	}
+	if in.Name, err = req.RequireString(argName); err != nil {
+		return errResult(err), nil
+	}
+	out, err := h.svc.DeleteApp(ctx, in)
+	if err != nil {
+		return errResult(err), nil
+	}
+	return jsonResult(out)
 }
 
 // valuesArg reads a values argument given as an object or as YAML text; nil

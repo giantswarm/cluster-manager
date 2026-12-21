@@ -237,6 +237,24 @@ type appEdit struct {
 // existingApp reads the release of the name and checks it against update:
 // nil for none (a create); refused when one exists without update, when
 // update finds none, and when the safe-edit rule leaves it alone.
+// appRefusal is why cluster-manager does not edit or delete the HelmRelease
+// as an app deployment of the cluster, empty when it does: the safe-edit
+// rule (compose.AppEditable), delivery to this cluster, and a chart source
+// of its own. Whether it is applied from git is the planner's.
+func appRefusal(hr *unstructured.Unstructured, cluster string) string {
+	ns, name := hr.GetNamespace(), hr.GetName()
+	if r := compose.AppEditable(hr); r != nil {
+		return r.Reason + ": cluster-manager does not edit it"
+	}
+	if got := hr.GetLabels()[compose.LabelCluster]; got != cluster {
+		return fmt.Sprintf("HelmRelease %s/%s is delivered to cluster %s, not %s", ns, name, got, cluster)
+	}
+	if src, _, _ := unstructured.NestedString(hr.Object, "spec", "chartRef", "name"); src != name {
+		return fmt.Sprintf("HelmRelease %s/%s takes its chart from OCIRepository %s, not from its own of the same name: cluster-manager does not edit a source other releases may share", ns, name, src)
+	}
+	return ""
+}
+
 func (s *Service) existingApp(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured, name string, update bool) (*appEdit, error) {
 	ns := c.GetNamespace()
 	hr, err := dyn.Resource(HelmReleaseGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
@@ -251,15 +269,8 @@ func (s *Service) existingApp(ctx context.Context, dyn dynamic.Interface, c *uns
 	case !update:
 		return nil, &ErrRefused{Reason: fmt.Sprintf("HelmRelease %s/%s exists: choose another release name, or pass update: true to edit it", ns, name)}
 	}
-	if r := compose.AppEditable(hr); r != nil {
-		return nil, &ErrRefused{Reason: r.Reason + ": cluster-manager does not edit it"}
-	}
-	if got := hr.GetLabels()[compose.LabelCluster]; got != c.GetName() {
-		return nil, &ErrRefused{Reason: fmt.Sprintf("HelmRelease %s/%s is delivered to cluster %s, not %s", ns, name, got, c.GetName())}
-	}
-	src, _, _ := unstructured.NestedString(hr.Object, "spec", "chartRef", "name")
-	if src != name {
-		return nil, &ErrRefused{Reason: fmt.Sprintf("HelmRelease %s/%s takes its chart from OCIRepository %s, not from its own of the same name: cluster-manager does not edit a source other releases may share", ns, name, src)}
+	if reason := appRefusal(hr, c.GetName()); reason != "" {
+		return nil, &ErrRefused{Reason: reason}
 	}
 	source, err := dyn.Resource(compose.OCIRepositoryGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
@@ -309,25 +320,24 @@ func (e *appEdit) fit(spec *compose.AppDeploymentSpec, ref registry.Ref) error {
 }
 
 // fitVersion keeps the deployment's version settings when the edit gives
-// none: its pinned tag, or its range and filter as they are (reported as the
-// custom policy). An edit that gives any of them gives the version settings
+// none, as compose.ReadVersionSettings reads them back from its
+// OCIRepository. An edit that gives any of them gives the version settings
 // anew; one that follows a range must then say its upgradePolicy, so that a
 // new version alone never pins it.
 func (e *appEdit) fitVersion(spec *compose.AppDeploymentSpec) error {
 	name := e.release.GetName()
-	tag, _, _ := unstructured.NestedString(e.source.Object, "spec", "ref", "tag")
-	rng, _, _ := unstructured.NestedString(e.source.Object, "spec", "ref", "semver")
-	filter, _, _ := unstructured.NestedString(e.source.Object, "spec", "ref", "semverFilter")
+	ref, _, _ := unstructured.NestedMap(e.source.Object, "spec", "ref")
+	live, ok := compose.ReadVersionSettings(ref)
 	given := spec.Version != "" || spec.Policy != "" || spec.Range != "" || spec.SemverFilter != "" || spec.IncludePrereleases
 	switch {
-	case !given && tag != "":
-		spec.Version, spec.Policy = tag, compose.UpgradeNone
-	case !given && rng != "":
-		spec.Policy, spec.Range, spec.SemverFilter = compose.UpgradeCustom, rng, filter
+	case !given && !ok:
+		return &ErrRefused{Reason: fmt.Sprintf("OCIRepository %s pins a digest, or names neither a tag nor a semver range: give the version settings", name)}
 	case !given:
-		return &ErrRefused{Reason: fmt.Sprintf("OCIRepository %s names neither a tag nor a semver range: give the version settings", name)}
-	case spec.Policy == "" && rng != "":
-		return &ErrRefused{Reason: fmt.Sprintf("%s follows the range %s: give the upgradePolicy with the new version settings (custom keeps a range as written), or none to pin the version", name, rng)}
+		spec.Version, spec.Policy, spec.Range = live.Version, live.Policy, live.Range
+		spec.SemverFilter, spec.IncludePrereleases = live.SemverFilter, live.IncludePrereleases
+	case spec.Policy == "" && ok && live.Policy != compose.UpgradeNone:
+		rng, _ := ref["semver"].(string)
+		return &ErrRefused{Reason: fmt.Sprintf("%s follows the range %s (upgradePolicy %s): give the upgradePolicy with the new version settings, or none to pin the version", name, rng, live.Policy)}
 	}
 	return nil
 }

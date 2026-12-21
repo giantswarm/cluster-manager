@@ -6,14 +6,17 @@ Generated from the registered tools (`make tools-doc`); through muster every too
 |---|---|
 | `create_cluster` | write |
 | `create_node_pool` | write |
+| `delete_app_deployment` | write, destructive |
 | `delete_cluster` | write, destructive |
 | `delete_node_pool` | write, destructive |
 | `deploy_app` | write |
 | `disable_model_serving` | write, destructive |
 | `enable_model_serving` | write |
+| `get_app_deployment` | read-only |
 | `get_chart_default_values` | read-only |
 | `get_chart_values_schema` | read-only |
 | `get_info` | read-only |
+| `list_app_deployments` | read-only |
 | `list_chart_versions` | read-only |
 | `list_clusters` | read-only |
 | `list_node_pools` | read-only |
@@ -176,6 +179,52 @@ A second call with the same name is the update; dryRun shows the difference. Com
         "type": "string"
       },
       "type": "array"
+    }
+  },
+  "required": [
+    "cluster",
+    "name"
+  ],
+  "type": "object"
+}
+```
+
+## `delete_app_deployment`
+
+```text
+Delete an app deployment: its HelmRelease, which uninstalls the chart from the cluster, its source and its Secrets.
+
+Only where list_app_deployments says it is editable. Every object must be the deployment's own, or nothing is deleted; a pull Secret shared under another name is kept. Does not wait for the uninstall.
+```
+
+```json
+{
+  "properties": {
+    "cluster": {
+      "description": "Cluster name",
+      "type": "string"
+    },
+    "dryRun": {
+      "default": false,
+      "description": "List what would be deleted; nothing is deleted",
+      "type": "boolean"
+    },
+    "mode": {
+      "default": "apply",
+      "description": "apply: remove the objects as you, refused for a release Flux applies from git; commit is refused here (get_info modes.commitTools)",
+      "enum": [
+        "apply",
+        "commit"
+      ],
+      "type": "string"
+    },
+    "name": {
+      "description": "Release name, as list_app_deployments names it",
+      "type": "string"
+    },
+    "namespace": {
+      "description": "Cluster namespace (org-<organization>); optional when the name is unique on the installation",
+      "type": "string"
     }
   },
   "required": [
@@ -476,6 +525,38 @@ The slice (KServe, the llm-d control plane, the models Gateway at models.<domain
 }
 ```
 
+## `get_app_deployment`
+
+```text
+Read one app deployment: chart, version settings, values, Secrets, readiness, ownership and whether it is editable.
+
+The secret values show their keys, every value replaced by <redacted>; the registry credential is named, never shown.
+```
+
+```json
+{
+  "properties": {
+    "cluster": {
+      "description": "Cluster name",
+      "type": "string"
+    },
+    "name": {
+      "description": "Release name, as list_app_deployments names it",
+      "type": "string"
+    },
+    "namespace": {
+      "description": "Cluster namespace (org-<organization>); optional when the name is unique on the installation",
+      "type": "string"
+    }
+  },
+  "required": [
+    "cluster",
+    "name"
+  ],
+  "type": "object"
+}
+```
+
 ## `get_chart_default_values`
 
 ```text
@@ -544,6 +625,33 @@ apply lands objects on the installation as you; commit opens a pull request as y
 {
   "properties": {},
   "required": [],
+  "type": "object"
+}
+```
+
+## `list_app_deployments`
+
+```text
+List the app deployments of a workload cluster: the HelmReleases delivered into it through its kubeconfig.
+
+Each with its chart, version settings as deploy_app takes them, installed version, readiness, whether Flux applies it from git, and editable: whether deploy_app edits it and delete_app_deployment deletes it, with the reason when not. cluster-manager's own releases (GPU operator, serving slice, node pools) are left out.
+```
+
+```json
+{
+  "properties": {
+    "cluster": {
+      "description": "Cluster name",
+      "type": "string"
+    },
+    "namespace": {
+      "description": "Cluster namespace (org-<organization>); optional when the name is unique on the installation",
+      "type": "string"
+    }
+  },
+  "required": [
+    "cluster"
+  ],
   "type": "object"
 }
 ```

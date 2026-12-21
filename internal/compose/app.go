@@ -354,3 +354,62 @@ func pullSecret(host string, cred RegistryCredential, meta map[string]any) (*uns
 		"stringData": map[string]any{dockerConfigKey: string(raw)},
 	}), nil
 }
+
+// VersionSettings are an app deployment's version settings as deploy_app
+// takes them.
+type VersionSettings struct {
+	Version            string        `json:"version,omitempty"`
+	Policy             UpgradePolicy `json:"upgradePolicy"`
+	Range              string        `json:"range,omitempty"`
+	SemverFilter       string        `json:"semverFilter,omitempty"`
+	IncludePrereleases bool          `json:"includePrereleases,omitempty"`
+}
+
+// ReadVersionSettings reads the version settings back from an
+// OCIRepository's spec.ref, in Flux's precedence (a digest, then a range,
+// then a tag): a tag alone is the policy none; a range deploy_app
+// renders from a policy is that policy, its floor and whether the floor
+// admits pre-releases; any other range is the policy custom, as written. ok
+// is false for a ref with a digest, or with neither a tag nor a range.
+func ReadVersionSettings(ref map[string]any) (VersionSettings, bool) {
+	tag, _ := ref["tag"].(string)
+	rng, _ := ref["semver"].(string)
+	filter, _ := ref["semverFilter"].(string)
+	// Flux's precedence: a digest over a range over a tag.
+	switch {
+	case ref["digest"] != nil && ref["digest"] != "":
+		return VersionSettings{}, false
+	case rng == "" && tag != "":
+		return VersionSettings{Version: tag, Policy: UpgradeNone}, true
+	case rng == "":
+		return VersionSettings{}, false
+	}
+	custom := VersionSettings{Policy: UpgradeCustom, Range: rng, SemverFilter: filter}
+	var policy UpgradePolicy
+	var floor string
+	switch {
+	case strings.HasPrefix(rng, "~"):
+		policy, floor = UpgradePatch, rng[1:]
+	case strings.HasPrefix(rng, "^"):
+		policy, floor = UpgradeMinor, rng[1:]
+	case strings.HasPrefix(rng, ">=") && strings.HasSuffix(rng, " <1.0.0"):
+		policy, floor = UpgradeMinor, strings.TrimSuffix(rng[2:], " <1.0.0")
+	case strings.HasPrefix(rng, ">=") && strings.HasSuffix(rng, " <1.0.0-0"):
+		policy, floor = UpgradeMinor, strings.TrimSuffix(rng[2:], " <1.0.0-0")
+	case strings.HasPrefix(rng, ">="):
+		policy, floor = UpgradeMajor, rng[2:]
+	default:
+		return custom, true
+	}
+	settings := VersionSettings{Version: floor, Policy: policy, SemverFilter: filter}
+	if v, err := semver.StrictNewVersion(floor); err == nil && v.Prerelease() == "0" {
+		settings.Version, settings.IncludePrereleases = strings.TrimSuffix(floor, "-0"), true
+	}
+	// Only a range deploy_app renders back the same way is read as its
+	// policy; any other is kept as written.
+	again, err := AppDeploymentSpec{Version: settings.Version, Policy: settings.Policy, IncludePrereleases: settings.IncludePrereleases}.sourceRef()
+	if err != nil || again["semver"] != rng {
+		return custom, true
+	}
+	return settings, true
+}
