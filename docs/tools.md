@@ -8,6 +8,7 @@ Generated from the registered tools (`make tools-doc`); through muster every too
 | `create_node_pool` | write |
 | `delete_cluster` | write, destructive |
 | `delete_node_pool` | write, destructive |
+| `deploy_app` | write |
 | `disable_model_serving` | write, destructive |
 | `enable_model_serving` | write |
 | `get_chart_default_values` | read-only |
@@ -273,6 +274,112 @@ Refused while a node of the pool is busy unless force, naming each busy node and
   "required": [
     "cluster",
     "name"
+  ],
+  "type": "object"
+}
+```
+
+## `deploy_app`
+
+```text
+Deploy a catalog chart to a workload cluster as a Flux HelmRelease, or edit such an app deployment.
+
+Writes an OCIRepository and a HelmRelease in the cluster's org namespace. The registry must be on this server's allow list. Values are checked against the chart's schema and the objects in a server-side dry run as you before any write. An existing release is refused unless update; an edit keeps chart and target namespace, and is refused where list_app_deployments says it is not editable. Secret values and the registry password are never returned.
+```
+
+```json
+{
+  "properties": {
+    "chart": {
+      "description": "The chart, oci://<registry>/<repository> (gsoci.azurecr.io/charts/giantswarm/<app>)",
+      "type": "string"
+    },
+    "cluster": {
+      "description": "Cluster name",
+      "type": "string"
+    },
+    "dryRun": {
+      "default": false,
+      "description": "Render, check and compare only; nothing is written",
+      "type": "boolean"
+    },
+    "includePrereleases": {
+      "default": false,
+      "description": "Let a range pick pre-release versions",
+      "type": "boolean"
+    },
+    "mode": {
+      "default": "apply",
+      "description": "apply: land the objects as you, refused for a release Flux applies from git; commit is refused here (get_info modes.commitTools)",
+      "enum": [
+        "apply",
+        "commit"
+      ],
+      "type": "string"
+    },
+    "name": {
+      "description": "Release name: a DNS label of at most 53 characters; default <cluster>-<chart>",
+      "type": "string"
+    },
+    "namespace": {
+      "description": "Cluster namespace (org-<organization>); optional when the name is unique on the installation",
+      "type": "string"
+    },
+    "range": {
+      "description": "The semver range of upgradePolicy custom, as Flux reads it (>=1.2.0 <2.0.0)",
+      "type": "string"
+    },
+    "registryPassword": {
+      "description": "Password or token for registryUsername. Omitted on an edit: the pull Secret stays as it is",
+      "type": "string"
+    },
+    "registryUsername": {
+      "description": "Username Flux pulls a private chart with, kept in the deployment's pull Secret",
+      "type": "string"
+    },
+    "secretValues": {
+      "description": "Values kept in the deployment's values Secret; YAML text is taken too. Omitted on an edit: the Secret stays as it is",
+      "properties": {},
+      "type": "object"
+    },
+    "semverFilter": {
+      "description": "Regular expression on the tags a range picks from (Flux's semverFilter)",
+      "type": "string"
+    },
+    "targetNamespace": {
+      "description": "Namespace in the cluster the chart installs into, created when missing; required for a new deployment, an edit keeps the deployment's",
+      "type": "string"
+    },
+    "update": {
+      "default": false,
+      "description": "Edit the existing deployment of the name",
+      "type": "boolean"
+    },
+    "upgradePolicy": {
+      "default": "none",
+      "description": "How the deployment follows new chart versions: none (the exact version), patch, minor, major, or custom (the range given)",
+      "enum": [
+        "none",
+        "patch",
+        "minor",
+        "major",
+        "custom"
+      ],
+      "type": "string"
+    },
+    "values": {
+      "description": "The chart's values, inline in the HelmRelease; YAML text is taken too",
+      "properties": {},
+      "type": "object"
+    },
+    "version": {
+      "description": "Chart version (list_chart_versions): the tag pinned with upgradePolicy none, the floor of the range otherwise; not taken with custom",
+      "type": "string"
+    }
+  },
+  "required": [
+    "cluster",
+    "chart"
   ],
   "type": "object"
 }

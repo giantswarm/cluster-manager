@@ -14,6 +14,7 @@ import (
 	tooldescmcpgo "github.com/giantswarm/mcp-toolkit/tooldesc/mcpgo"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
+	"sigs.k8s.io/yaml"
 
 	"github.com/giantswarm/cluster-manager/internal/compose"
 	"github.com/giantswarm/cluster-manager/internal/tools"
@@ -38,11 +39,13 @@ const (
 	ToolListChartVersions     = "list_chart_versions"
 	ToolGetChartDefaultValues = "get_chart_default_values"
 	ToolGetChartValuesSchema  = "get_chart_values_schema"
+
+	ToolDeployApp = "deploy_app"
 )
 
 // ToolNames lists every tool the MCP server registers.
 func ToolNames() []string {
-	return []string{ToolGetInfo, ToolListClusters, ToolListReleases, ToolCreateCluster, ToolDeleteCluster, ToolListNodePools, ToolCreateNodePool, ToolDeleteNodePool, ToolEnableModelServing, ToolDisableModelServing, ToolRemoveModelCache, ToolListChartVersions, ToolGetChartDefaultValues, ToolGetChartValuesSchema}
+	return []string{ToolGetInfo, ToolListClusters, ToolListReleases, ToolCreateCluster, ToolDeleteCluster, ToolListNodePools, ToolCreateNodePool, ToolDeleteNodePool, ToolEnableModelServing, ToolDisableModelServing, ToolRemoveModelCache, ToolListChartVersions, ToolGetChartDefaultValues, ToolGetChartValuesSchema, ToolDeployApp}
 }
 
 const (
@@ -70,6 +73,16 @@ const (
 	argChart        = "chart"
 	argVersion      = "version"
 	argPrereleases  = "includePrereleases"
+
+	argUpgradePolicy      = "upgradePolicy"
+	argRange              = "range"
+	argSemverFilter       = "semverFilter"
+	argIncludePrereleases = "includePrereleases"
+	argTargetNamespace    = "targetNamespace"
+	argSecretValues       = "secretValues"
+	argRegistryUsername   = "registryUsername"
+	argRegistryPassword   = "registryPassword" //nolint:gosec // an argument's name, not a credential
+	argUpdate             = "update"
 
 	defaultMaxGPUs = 4
 )
@@ -287,6 +300,34 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 		readOnly(),
 	), t.getChartValuesSchema)
 
+	s.AddTool(mcp.NewTool(ToolDeployApp,
+		tooldescmcpgo.Describe("Deploy a catalog chart to a workload cluster as a Flux HelmRelease, or edit such an app deployment.",
+			"Writes an OCIRepository and a HelmRelease in the cluster's org namespace. The registry must be on this server's allow list. "+
+				"Values are checked against the chart's schema and the objects in a server-side dry run as you before any write. "+
+				"An existing release is refused unless update; an edit keeps chart and target namespace, and is refused where list_app_deployments says it is not editable. "+
+				"Secret values and the registry password are never returned."),
+		clusterArg(),
+		namespaceArg(),
+		mcp.WithString(argChart, mcp.Required(), mcp.Description("The chart, oci://<registry>/<repository> (gsoci.azurecr.io/charts/giantswarm/<app>)")),
+		mcp.WithString(argName, mcp.Description("Release name: a DNS label of at most 53 characters; default <cluster>-<chart>")),
+		mcp.WithString(argVersion, mcp.Description("Chart version (list_chart_versions): the tag pinned with upgradePolicy none, the floor of the range otherwise; not taken with custom")),
+		mcp.WithString(argUpgradePolicy, mcp.Enum(upgradePolicies()...), mcp.DefaultString(string(compose.UpgradeNone)), mcp.Description("How the deployment follows new chart versions: none (the exact version), patch, minor, major, or custom (the range given)")),
+		mcp.WithString(argRange, mcp.Description("The semver range of upgradePolicy custom, as Flux reads it (>=1.2.0 <2.0.0)")),
+		mcp.WithString(argSemverFilter, mcp.Description("Regular expression on the tags a range picks from (Flux's semverFilter)")),
+		mcp.WithBoolean(argIncludePrereleases, mcp.DefaultBool(false), mcp.Description("Let a range pick pre-release versions")),
+		mcp.WithString(argTargetNamespace, mcp.Description("Namespace in the cluster the chart installs into, created when missing; required for a new deployment, an edit keeps the deployment's")),
+		mcp.WithObject(argValues, mcp.Description("The chart's values, inline in the HelmRelease; YAML text is taken too")),
+		mcp.WithObject(argSecretValues, mcp.Description("Values kept in the deployment's values Secret; YAML text is taken too. Omitted on an edit: the Secret stays as it is")),
+		mcp.WithString(argRegistryUsername, mcp.Description("Username Flux pulls a private chart with, kept in the deployment's pull Secret")),
+		mcp.WithString(argRegistryPassword, mcp.Description("Password or token for registryUsername. Omitted on an edit: the pull Secret stays as it is")),
+		mcp.WithBoolean(argUpdate, mcp.DefaultBool(false), mcp.Description("Edit the existing deployment of the name")),
+		modeArg(applyOnly("land the objects as you, refused for a release Flux applies from git")),
+		dryRunArg("Render, check and compare only; nothing is written"),
+		mcp.WithIdempotentHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
+		mcp.WithOpenWorldHintAnnotation(true),
+	), t.deployApp)
+
 	return s
 }
 
@@ -297,6 +338,72 @@ func chartArg() mcp.ToolOption {
 
 func versionArg() mcp.ToolOption {
 	return mcp.WithString(argVersion, mcp.Required(), mcp.Description("The chart version: an exact tag, as list_chart_versions names them, never a range"))
+}
+
+// upgradePolicies are deploy_app's upgradePolicy values.
+func upgradePolicies() []string {
+	out := make([]string, len(compose.UpgradePolicies))
+	for i, p := range compose.UpgradePolicies {
+		out[i] = string(p)
+	}
+	return out
+}
+
+func (h *handlers) deployApp(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	in := tools.DeployAppInput{
+		Namespace:          req.GetString(argNamespace, ""),
+		Name:               req.GetString(argName, ""),
+		Version:            req.GetString(argVersion, ""),
+		Policy:             req.GetString(argUpgradePolicy, string(compose.UpgradeNone)),
+		Range:              req.GetString(argRange, ""),
+		SemverFilter:       req.GetString(argSemverFilter, ""),
+		IncludePrereleases: req.GetBool(argIncludePrereleases, false),
+		TargetNamespace:    req.GetString(argTargetNamespace, ""),
+		RegistryUsername:   req.GetString(argRegistryUsername, ""),
+		RegistryPassword:   req.GetString(argRegistryPassword, ""),
+		Update:             req.GetBool(argUpdate, false),
+		Mode:               req.GetString(argMode, tools.ModeApply),
+		DryRun:             req.GetBool(argDryRun, false),
+	}
+	var err error
+	if in.Cluster, err = req.RequireString(argCluster); err != nil {
+		return errResult(err), nil
+	}
+	if in.Chart, err = req.RequireString(argChart); err != nil {
+		return errResult(err), nil
+	}
+	if in.Values, err = valuesArg(req, argValues); err != nil {
+		return errResult(err), nil
+	}
+	if in.SecretValues, err = valuesArg(req, argSecretValues); err != nil {
+		return errResult(err), nil
+	}
+	result, err := h.svc.DeployApp(ctx, in)
+	if err != nil {
+		return errResult(err), nil
+	}
+	return jsonResult(result)
+}
+
+// valuesArg reads a values argument given as an object or as YAML text; nil
+// when absent. An error never quotes the argument: it may be secret.
+func valuesArg(req mcp.CallToolRequest, name string) (map[string]any, error) {
+	raw, given := req.GetArguments()[name]
+	if !given || raw == nil {
+		return nil, nil
+	}
+	switch v := raw.(type) {
+	case map[string]any:
+		return v, nil
+	case string:
+		out := map[string]any{}
+		if err := yaml.Unmarshal([]byte(v), &out); err != nil {
+			return nil, fmt.Errorf("%s: the YAML text is not a map of values", name)
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("%s: want an object or YAML text, got %T", name, raw)
+	}
 }
 
 // readOnly annotates a tool that changes nothing; mcp-go defaults every tool

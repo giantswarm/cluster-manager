@@ -243,47 +243,94 @@ func ValidateClusterValues(chart *registry.Chart, installation, cluster map[stri
 	if values == nil {
 		return fmt.Errorf("%s %s ships no %s: the values cannot be checked", chart.Ref, chart.Version, valuesSchemaFile)
 	}
-	schema := values.Schema
+	return validateLayers(chart, values, nil, installation, cluster)
+}
+
+// ValidateAppValues checks an app deployment's values against the chart's
+// own values.schema.json, the way Helm does at install: the chart's defaults,
+// under the inline values, under the secret values. A chart without a
+// schema checks nothing. A violation at a path the secret values set is
+// named by its path alone, never with the value.
+func ValidateAppValues(chart *registry.Chart, values, secretValues map[string]any) error {
+	schema, err := ChartSchema(chart)
+	if err != nil {
+		return err
+	}
+	if schema == nil {
+		return nil
+	}
+	return validateLayers(chart, schema, secretValues, values, secretValues)
+}
+
+// validateLayers validates the chart's defaults with the layers coalesced on
+// top. A violation inside secret is reported without the schema's message,
+// which may quote the value.
+func validateLayers(chart *registry.Chart, values *ValuesSchema, secret map[string]any, layers ...map[string]any) error {
 	merged := map[string]any{}
 	if raw := chart.File(valuesFile); raw != nil {
 		if err := yaml.Unmarshal(raw, &merged); err != nil {
 			return fmt.Errorf("%s %s: read %s: %w", chart.Ref, chart.Version, valuesFile, err)
 		}
 	}
-	coalesce(merged, installation)
-	coalesce(merged, cluster)
+	for _, l := range layers {
+		coalesce(merged, l)
+	}
 	// The schema validator takes JSON's types: a round trip turns the YAML
 	// decoder's numbers into float64s and json.Numbers alike.
 	j, err := json.Marshal(merged)
 	if err != nil {
-		return fmt.Errorf("encode the merged values: %w", err)
+		return errors.New("encode the merged values: they are not representable as JSON")
 	}
 	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(j))
 	if err != nil {
 		return fmt.Errorf("decode the merged values: %w", err)
 	}
-	if err := schema.Validate(instance); err != nil {
+	if err := values.Schema.Validate(instance); err != nil {
 		var verr *jsonschema.ValidationError
 		if errors.As(err, &verr) {
-			return fmt.Errorf("the values do not match %s %s's schema: %s", chart.Ref, chart.Version, strings.Join(violations(verr), "; "))
+			return fmt.Errorf("the values do not match %s %s's schema: %s", chart.Ref, chart.Version, strings.Join(violations(verr, secret), "; "))
 		}
 		return fmt.Errorf("validate the values against %s %s's schema: %w", chart.Ref, chart.Version, err)
 	}
 	return nil
 }
 
+// inLayer reports whether the values layer sets the value at path. The root
+// is never in a layer: a violation there names keys, not values.
+func inLayer(layer map[string]any, path []string) bool {
+	if len(path) == 0 {
+		return false
+	}
+	var cur any = layer
+	for _, k := range path {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return false
+		}
+		if cur, ok = m[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 var english = message.NewPrinter(language.English)
 
 // violations flattens a validation error into one line per failing leaf:
 // the instance path and what the schema wants there.
-func violations(err *jsonschema.ValidationError) []string {
+// A leaf the secret layer sets is named without the schema's message, which
+// may quote the value.
+func violations(err *jsonschema.ValidationError, secret map[string]any) []string {
 	if len(err.Causes) == 0 {
 		path := "/" + strings.Join(err.InstanceLocation, "/")
+		if inLayer(secret, err.InstanceLocation) {
+			return []string{path + ": a secret value does not match the schema (not shown)"}
+		}
 		return []string{fmt.Sprintf("%s: %s", path, err.ErrorKind.LocalizedString(english))}
 	}
 	var out []string
 	for _, cause := range err.Causes {
-		out = append(out, violations(cause)...)
+		out = append(out, violations(cause, secret)...)
 	}
 	sort.Strings(out)
 	return out

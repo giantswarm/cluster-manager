@@ -92,6 +92,11 @@ type AppDeploymentSpec struct {
 	// Pull is the registry credential Flux pulls the chart with, kept in the
 	// deployment's pull Secret; nil for a public chart.
 	Pull *RegistryCredential
+	// KeepValuesSecret and KeepPullSecret reference the deployment's
+	// existing values or pull Secret without rendering it: an edit that
+	// leaves the secret values or the registry credential as they are.
+	KeepValuesSecret bool
+	KeepPullSecret   bool
 }
 
 // AppValuesSecretName names the values Secret of a deployment.
@@ -145,6 +150,12 @@ func (s AppDeploymentSpec) Validate() error {
 	}
 	if _, err := s.sourceRef(); err != nil {
 		errs = append(errs, err)
+	}
+	if s.KeepValuesSecret && len(s.SecretValues) > 0 {
+		errs = append(errs, errors.New("secret values are either kept or given, not both"))
+	}
+	if s.KeepPullSecret && s.Pull != nil {
+		errs = append(errs, errors.New("the registry credential is either kept or given, not both"))
 	}
 	if s.Pull != nil && (s.Pull.Username == "" || s.Pull.Password == "") {
 		errs = append(errs, errors.New("a registry credential needs both a username and a password"))
@@ -266,8 +277,10 @@ func AppDeployment(s AppDeploymentSpec) ([]*unstructured.Unstructured, error) {
 		if err != nil {
 			return nil, err
 		}
-		sourceSpec["secretRef"] = map[string]any{"name": AppPullSecretName(s.Name)}
 		objs = append(objs, pull)
+	}
+	if s.Pull != nil || s.KeepPullSecret {
+		sourceSpec["secretRef"] = map[string]any{"name": AppPullSecretName(s.Name)}
 	}
 	objs = append(objs, object(OCIRepositoryGVR, "OCIRepository", meta(s.Name), map[string]any{"spec": sourceSpec}))
 
@@ -284,12 +297,14 @@ func AppDeployment(s AppDeploymentSpec) ([]*unstructured.Unstructured, error) {
 	if len(s.SecretValues) > 0 {
 		raw, err := yaml.Marshal(s.SecretValues)
 		if err != nil {
-			return nil, fmt.Errorf("encode secret values: %w", err)
+			return nil, errors.New("encode the secret values: they are not representable as YAML")
 		}
 		objs = append(objs, object(SecretGVR, "Secret", meta(AppValuesSecretName(s.Name)), map[string]any{
 			"type":       "Opaque",
 			"stringData": map[string]any{ValuesSecretKey: string(raw)},
 		}))
+	}
+	if len(s.SecretValues) > 0 || s.KeepValuesSecret {
 		spec["valuesFrom"] = []any{map[string]any{"kind": "Secret", "name": AppValuesSecretName(s.Name), "valuesKey": ValuesSecretKey}}
 	}
 	objs = append(objs, object(HelmReleaseGVR, "HelmRelease", meta(s.Name), map[string]any{"spec": spec}))

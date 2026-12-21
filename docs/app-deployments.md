@@ -1,0 +1,67 @@
+# App deployments
+
+`deploy_app` deploys a catalog chart to a workload cluster, or edits such a deployment. It lands
+the objects as the caller (mode `apply`); mode `commit` follows in a later release.
+
+## What it writes
+
+Everything goes into the cluster's org namespace (`org-<org>`) on the installation:
+
+- an `OCIRepository` with the chart's URL and either a tag (`upgradePolicy: none`) or a semver
+  range: `patch` → `~<version>`, `minor` → `^<version>` (from a 0.x version `>=<version> <1.0.0`),
+  `major` → `>=<version>`, `custom` → the range as given. With `includePrereleases` the floor gets
+  a pre-release part (`-0`), which a range needs to admit pre-releases; an optional
+  `semverFilter` narrows the tags.
+- a `HelmRelease` with `chartRef` to it, delivered into the cluster through
+  `kubeConfig.secretRef: <cluster>-kubeconfig`, installing into `targetNamespace` (created when
+  missing), with the inline `values`. Its Helm release is stored in the target namespace, and the
+  chart's CRDs are created and replaced on install and upgrade.
+- the values Secret `<release>-values`, read through `valuesFrom`, when there are secret values.
+- the pull Secret `<release>-pull` (a `kubernetes.io/dockerconfigjson`), referenced by the
+  `OCIRepository`, when the caller gives a registry username and password.
+
+Every object carries `app.kubernetes.io/managed-by: cluster-manager`, `giantswarm.io/cluster` and
+`app.giantswarm.io/deployment: <release>`, and an ownerReference to the Cluster, so the deployment
+goes with the cluster. The release name defaults to `<cluster>-<chart>`.
+
+## Checks before any write
+
+- The chart's registry is on the [allow list](registries.md), matched by exact host.
+- The cluster is a workload cluster, not the installation's own.
+- The version exists, or the range picks one from the registry's tags. The answer's
+  `app.resolves` is the version Flux installs now.
+- The values, over the chart's defaults and under the secret values, match the chart's
+  `values.schema.json` at that version. A chart without a schema checks nothing
+  (`app.schemaChecked: false`).
+- The installation accepts the objects in a server-side dry run as the caller: admission
+  (Kyverno's `flux-multi-tenancy` among it), the CRDs' schemas and the caller's RBAC.
+- No object of a deployment's name exists that is not the deployment's own. A Secret named
+  `<release>-values` or `<release>-pull` that something else owns, a pool's included, refuses the
+  deployment rather than being overwritten.
+- An object Flux applies from git is not changed live.
+
+## Edits
+
+A release of the name refuses the call unless `update: true`. An edit:
+
+- passes the safe-edit rule: the chart comes from the release's own `OCIRepository` through
+  `chartRef`, the values are inline plus at most the `<release>-values` Secret, the release is
+  delivered through its cluster's kubeconfig, and its Helm release name and storage namespace are
+  the ones cluster-manager renders. cluster-manager's other releases (the GPU operator, the
+  serving slice, the pools) are never app deployments;
+- keeps the chart and the target namespace;
+- keeps the values Secret when no secret values are given, and the pull Secret when no registry
+  credential is given. Giving them replaces the Secret.
+
+A deployment the legacy App Deployment template wrote in this shape is edited too; its objects
+are adopted and carry cluster-manager's labels from then on (`app.adopted: true`).
+
+## Secrets
+
+Secret values and the registry password never appear in the answer, in an error or in the log:
+manifests show a Secret's keys only, and a schema violation of a secret value names its path
+without the value. On an edit that keeps the values Secret, cluster-manager reads it as the
+caller for the schema check.
+
+On the Agent Platform, `deploy_app` asks the person before it runs (`approval.tools.deploy_app:
+Ask`): chart text reaches agents through the chart tools, and it is the chart author's.
