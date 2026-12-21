@@ -236,22 +236,14 @@ func ClusterRelease(s ClusterSpec, values map[string]any) ([]*unstructured.Unstr
 // cluster's. Every violation is named with its path. A chart without a
 // schema is refused: there is nothing to check a typo against.
 func ValidateClusterValues(chart *registry.Chart, installation, cluster map[string]any) error {
-	rawSchema := chart.File(valuesSchemaFile)
-	if rawSchema == nil {
+	values, err := ChartSchema(chart)
+	if err != nil {
+		return err
+	}
+	if values == nil {
 		return fmt.Errorf("%s %s ships no %s: the values cannot be checked", chart.Ref, chart.Version, valuesSchemaFile)
 	}
-	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(rawSchema))
-	if err != nil {
-		return fmt.Errorf("%s %s: read %s: %w", chart.Ref, chart.Version, valuesSchemaFile, err)
-	}
-	c := jsonschema.NewCompiler()
-	if err := c.AddResource(valuesSchemaFile, doc); err != nil {
-		return fmt.Errorf("%s %s: %s: %w", chart.Ref, chart.Version, valuesSchemaFile, err)
-	}
-	schema, err := c.Compile(valuesSchemaFile)
-	if err != nil {
-		return fmt.Errorf("%s %s: compile %s: %w", chart.Ref, chart.Version, valuesSchemaFile, err)
-	}
+	schema := values.Schema
 	merged := map[string]any{}
 	if raw := chart.File(valuesFile); raw != nil {
 		if err := yaml.Unmarshal(raw, &merged); err != nil {
