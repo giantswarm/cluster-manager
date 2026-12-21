@@ -331,7 +331,7 @@ func (e *appEdit) fitVersion(spec *compose.AppDeploymentSpec) error {
 	given := spec.Version != "" || spec.Policy != "" || spec.Range != "" || spec.SemverFilter != "" || spec.IncludePrereleases
 	switch {
 	case !given && !ok:
-		return &ErrRefused{Reason: fmt.Sprintf("OCIRepository %s names neither a tag nor a semver range: give the version settings", name)}
+		return &ErrRefused{Reason: fmt.Sprintf("OCIRepository %s pins a digest, or names neither a tag nor a semver range: give the version settings", name)}
 	case !given:
 		spec.Version, spec.Policy, spec.Range = live.Version, live.Policy, live.Range
 		spec.SemverFilter, spec.IncludePrereleases = live.SemverFilter, live.IncludePrereleases

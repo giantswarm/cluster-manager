@@ -74,7 +74,8 @@ into the cluster through `<cluster>-kubeconfig`, whoever wrote them. cluster-man
 releases (the GPU operator, the serving slice, the node pools) are left out. Each one has:
 
 - its chart: the OCIRepository's URL, or the chart source as the release names it;
-- its version settings as `deploy_app` takes them, read back from the OCIRepository. A range
+- its version settings as `deploy_app` takes them, read back from the OCIRepository in Flux's
+  precedence (a digest over a range over a tag). A range
   `deploy_app` renders reads back as its policy, floor and `includePrereleases`; any other range
   as `custom`;
 - the installed chart version (helm-controller's history), readiness and suspension;
@@ -82,7 +83,8 @@ releases (the GPU operator, the serving slice, the node pools) are left out. Eac
 - `editable`: whether `deploy_app` edits it and `delete_app_deployment` deletes it in mode
   `apply`, with the reason when not. A release applied from git is not editable live. An edit
   checks more than the listing does: it is still refused when the live objects set a field
-  cluster-manager does not render.
+  cluster-manager does not render. A release whose source or Flux owner the caller cannot read
+  is listed as not editable, with the reason; the others are listed as usual.
 
 `get_app_deployment` adds the inline values, the names of the values Secret and pull Secret, and
 the secret values with every value replaced by `<redacted>`. It reads the values Secret as the
@@ -101,7 +103,19 @@ caller, and says why it doesn't show them when the caller may not read it.
 Every object must be the deployment's: labelled `app.giantswarm.io/deployment: <release>`, or,
 for a deployment cluster-manager did not write, carrying neither cluster-manager's nor another
 deployment's label. Otherwise nothing is deleted. A pull Secret the OCIRepository names under
-another name may be shared, so it is kept and the answer says so. Like `deploy_app`,
+another name may be shared, so it is kept and the answer says so.
+
+The delete is refused when:
+
+- any object of the deployment is applied from git, not only the HelmRelease: Flux would apply it
+  again;
+- the HelmRelease is suspended: helm-controller removes a suspended release without uninstalling
+  the chart, so the app would keep running with nothing managing it. Resume it first.
+
+A delete that stops partway, for example when the caller may delete the release but not the
+Secrets, answers with `partial: true`: the objects already deleted, the ones left as `pending`,
+and the error. A re-run once the HelmRelease is gone finds the deployment's leftover objects by
+name and deletes those labelled as the deployment's. Like `deploy_app`,
 `delete_app_deployment` asks the person before it runs (`approval.tools.delete_app_deployment:
 Ask`).
 

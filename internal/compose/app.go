@@ -366,16 +366,20 @@ type VersionSettings struct {
 }
 
 // ReadVersionSettings reads the version settings back from an
-// OCIRepository's spec.ref: a tag is the policy none; a range deploy_app
+// OCIRepository's spec.ref, in Flux's precedence (a digest, then a range,
+// then a tag): a tag alone is the policy none; a range deploy_app
 // renders from a policy is that policy, its floor and whether the floor
 // admits pre-releases; any other range is the policy custom, as written. ok
-// is false for a ref with neither a tag nor a range (a digest, say).
+// is false for a ref with a digest, or with neither a tag nor a range.
 func ReadVersionSettings(ref map[string]any) (VersionSettings, bool) {
 	tag, _ := ref["tag"].(string)
 	rng, _ := ref["semver"].(string)
 	filter, _ := ref["semverFilter"].(string)
+	// Flux's precedence: a digest over a range over a tag.
 	switch {
-	case tag != "":
+	case ref["digest"] != nil && ref["digest"] != "":
+		return VersionSettings{}, false
+	case rng == "" && tag != "":
 		return VersionSettings{Version: tag, Policy: UpgradeNone}, true
 	case rng == "":
 		return VersionSettings{}, false

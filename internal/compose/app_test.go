@@ -329,4 +329,10 @@ func TestReadVersionSettings(t *testing.T) {
 	}
 	_, ok := ReadVersionSettings(map[string]any{"digest": "sha256:abc"})
 	assert.False(t, ok)
+	// Flux follows the range over the tag, and the digest over both.
+	got, ok := ReadVersionSettings(map[string]any{"tag": "1.0.0", "semver": ">=1.0.0 <1.5.0"})
+	require.True(t, ok)
+	assert.Equal(t, UpgradeCustom, got.Policy)
+	_, ok = ReadVersionSettings(map[string]any{"tag": "1.0.0", "digest": "sha256:abc"})
+	assert.False(t, ok)
 }

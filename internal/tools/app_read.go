@@ -232,7 +232,8 @@ func chartSource(hr *unstructured.Unstructured) string {
 }
 
 // readAppDeployment reads the release, its source and whether it is applied
-// from git, and decides its editability.
+// from git, and decides its editability. A read that fails makes the
+// deployment not editable, with the reason, rather than failing the list.
 func readAppDeployment(ctx context.Context, dyn dynamic.Interface, hr *unstructured.Unstructured, cluster string) (*AppDeployment, error) {
 	ns, name := hr.GetNamespace(), hr.GetName()
 	d := &AppDeployment{Release: name, Namespace: ns, Cluster: cluster, ManagedByClusterManager: compose.BelongsTo(hr, name)}
@@ -248,7 +249,9 @@ func readAppDeployment(ctx context.Context, dyn dynamic.Interface, hr *unstructu
 		case apierrors.IsNotFound(err):
 			d.Chart = "OCIRepository " + src + " (missing)"
 		case err != nil:
-			return nil, fmt.Errorf("get OCIRepository %s/%s: %w", ns, src, err)
+			// One unreadable source does not hide the other deployments.
+			d.Chart = "OCIRepository " + src
+			d.Reason = fmt.Sprintf("OCIRepository %s/%s cannot be read as you: %s", ns, src, readFailure(err))
 		default:
 			d.Chart, _, _ = unstructured.NestedString(source.Object, "spec", "url")
 			ref, _, _ := unstructured.NestedMap(source.Object, "spec", "ref")
@@ -259,7 +262,9 @@ func readAppDeployment(ctx context.Context, dyn dynamic.Interface, hr *unstructu
 	} else {
 		d.Chart = describeChart(hr)
 	}
-	d.Reason = appRefusal(hr, cluster)
+	if d.Reason == "" {
+		d.Reason = appRefusal(hr, cluster)
+	}
 	ks, err := inGit(ctx, dyn, hr)
 	var refused *ErrRefused
 	switch {
@@ -268,7 +273,9 @@ func readAppDeployment(ctx context.Context, dyn dynamic.Interface, hr *unstructu
 			d.Reason = refused.Reason
 		}
 	case err != nil:
-		return nil, err
+		if d.Reason == "" {
+			d.Reason = "whether Flux applies it from git cannot be read: " + readFailure(err)
+		}
 	case ks != "":
 		d.GitOps = ks
 		if d.Reason == "" {
@@ -277,6 +284,16 @@ func readAppDeployment(ctx context.Context, dyn dynamic.Interface, hr *unstructu
 	}
 	d.Editable = d.Reason == ""
 	return d, nil
+}
+
+// readFailure says why a read failed: the API server's reason where it
+// gave one, else the error.
+func readFailure(err error) string {
+	var status apierrors.APIStatus
+	if errors.As(err, &status) && status.Status().Reason != "" {
+		return string(status.Status().Reason)
+	}
+	return err.Error()
 }
 
 // describeChart names a chart source that is no OCIRepository: an inline
