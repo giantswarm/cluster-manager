@@ -403,7 +403,7 @@ hasValues is false, with a note, for a chart without values.yaml. The text is th
 ```text
 Read an app chart version's values schema: its values.schema.json and the chart files the schema references.
 
-schema is the document as shipped; refs holds every file of the chart a $ref reaches, by its path in the chart, for relative $refs to resolve against. A $ref out of the chart archive (file:, http:, an absolute path) is refused, never read. hasSchema is false, with a note, for a chart without one. The chart's registry must be on this server's allow list; any other is refused before it is contacted.
+schema is the document as shipped; refs holds every file of the chart a $ref reaches, by its path in the chart, for relative $refs to resolve against. A $ref out of the chart archive (file:, http:, an absolute path) is never read: compiles is then false, with the reason in note. hasSchema is false, with a note, for a chart without one. The chart's registry must be on this server's allow list; any other is refused before it is contacted.
 ```
 
 ```json

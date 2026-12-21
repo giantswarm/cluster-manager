@@ -1,12 +1,14 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"regexp"
 	"sort"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/giantswarm/cluster-manager/internal/compose"
 	"github.com/giantswarm/cluster-manager/internal/registry"
@@ -64,7 +66,12 @@ type ChartValuesSchema struct {
 	// their path in the chart (schemas/x.json): a relative $ref in Schema
 	// resolves against values.schema.json at the chart's root.
 	Refs map[string]any `json:"refs,omitempty"`
-	Note string         `json:"note,omitempty"`
+	// Compiles says whether the schema compiles with its references
+	// resolved inside the archive: what deploy_app validates against.
+	// False for a schema that does not, Note naming why; Schema is the
+	// document as shipped all the same.
+	Compiles bool   `json:"compiles"`
+	Note     string `json:"note,omitempty"`
 }
 
 // ListChartVersions lists a chart's versions: its registry tags that are a
@@ -126,7 +133,10 @@ func (s *Service) GetChartDefaultValues(ctx context.Context, chartURL, version s
 // GetChartValuesSchema is the chart version's values.schema.json and the
 // archive files it references, compiled with its $refs resolved inside the
 // archive only (compose.ChartSchema). A schema that does not compile — a
-// reference out of the archive among others — is an error naming why.
+// reference out of the archive among others — is still answered as shipped,
+// without its references, with compiles false and the reason; only a file
+// that is no JSON at all is an error. Nothing outside the archive is ever
+// read.
 func (s *Service) GetChartValuesSchema(ctx context.Context, chartURL, version string) (*ChartValuesSchema, error) {
 	chart, err := s.readChart(ctx, chartURL, version)
 	if err != nil {
@@ -135,18 +145,31 @@ func (s *Service) GetChartValuesSchema(ctx context.Context, chartURL, version st
 	out := &ChartValuesSchema{Chart: chart.Ref.String(), Version: version}
 	schema, err := compose.ChartSchema(chart)
 	if err != nil {
-		return nil, err
+		raw := chart.File(valuesSchemaFile)
+		if raw == nil {
+			return nil, err
+		}
+		doc, derr := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+		if derr != nil {
+			return nil, fmt.Errorf("%s %s: %s is no JSON: %w", chart.Ref, version, valuesSchemaFile, derr)
+		}
+		out.HasSchema, out.Schema = true, doc
+		out.Note = "the schema does not compile, so deploy_app refuses this version: " + err.Error()
+		return out, nil
 	}
 	if schema == nil {
 		out.Note = "the chart ships no values.schema.json: Helm validates its values against no schema"
 		return out, nil
 	}
-	out.HasSchema, out.Schema = true, schema.Document
+	out.HasSchema, out.Schema, out.Compiles = true, schema.Document, true
 	if len(schema.Refs) > 0 {
 		out.Refs = schema.Refs
 	}
 	return out, nil
 }
+
+// valuesSchemaFile is the chart's values schema, at the chart's root.
+const valuesSchemaFile = "values.schema.json"
 
 // readChart pulls one exact version of an allowed chart.
 func (s *Service) readChart(ctx context.Context, chartURL, version string) (*registry.Chart, error) {

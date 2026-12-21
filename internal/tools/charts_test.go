@@ -208,10 +208,19 @@ func TestGetChartValuesSchema(t *testing.T) {
 	assert.Nil(t, none.Schema)
 	assert.Contains(t, none.Note, "no values.schema.json")
 
-	_, err = s.GetChartValuesSchema(context.Background(), demoChartURL, "1.1.1")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "file:///etc/passwd")
-	assert.Contains(t, err.Error(), "inside the chart archive")
+	assert.True(t, out.Compiles)
+
+	// A reference out of the archive: the document as shipped, nothing
+	// resolved, and why it does not compile.
+	refused, err := s.GetChartValuesSchema(context.Background(), demoChartURL, "1.1.1")
+	require.NoError(t, err)
+	assert.True(t, refused.HasSchema)
+	assert.False(t, refused.Compiles)
+	assert.Nil(t, refused.Refs)
+	assert.Contains(t, refused.Note, "file:///etc/passwd")
+	assert.Contains(t, refused.Note, "inside the chart archive")
+	ref := refused.Schema.(map[string]any)["properties"].(map[string]any)["a"].(map[string]any)["$ref"]
+	assert.Equal(t, "file:///etc/passwd", ref, "the reference as written, never followed")
 }
 
 func TestChartToolsRefuse(t *testing.T) {

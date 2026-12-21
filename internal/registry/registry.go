@@ -62,8 +62,23 @@ func ParseRef(chartURL string) (Ref, error) {
 	if u.Scheme != "oci" || u.Host == "" || strings.Trim(u.Path, "/") == "" {
 		return Ref{}, fmt.Errorf("chart URL %q: want oci://<registry>/<repository>", chartURL)
 	}
-	return Ref{Host: u.Host, Path: strings.Trim(u.Path, "/")}, nil
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || strings.HasSuffix(u.Path, "/") {
+		return Ref{}, fmt.Errorf("chart URL %q: want oci://<registry>/<repository>, without credentials, query, fragment, escapes or a trailing slash", chartURL)
+	}
+	p := strings.TrimPrefix(u.Path, "/")
+	if !repositoryName.MatchString(p) || len(p) > maxRepositoryName {
+		return Ref{}, fmt.Errorf("chart URL %q: %q is not a repository name (lowercase path components of letters and digits, separated by '.', '_', '__' or dashes)", chartURL, p)
+	}
+	return Ref{Host: u.Host, Path: p}, nil
 }
+
+// repositoryName is the OCI distribution spec's grammar of a repository
+// name: what a chart's path may be, so that no caller-given path reaches the
+// registry's URLs or a token scope as anything but a repository.
+var repositoryName = regexp.MustCompile(`^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$`)
+
+// maxRepositoryName bounds a repository name, as registries do.
+const maxRepositoryName = 255
 
 // String is the ref as an `oci://` URL.
 func (r Ref) String() string { return "oci://" + r.Host + "/" + r.Path }
@@ -117,9 +132,16 @@ type Client struct {
 	// challenges a request; nil reads every registry anonymously.
 	Credentials Credentials
 
+	// CacheBytes bounds the charts kept in memory, by the size of their
+	// files; zero is defaultCacheBytes. The least recently read chart goes
+	// first.
+	CacheBytes int64
+
 	mu     sync.Mutex
 	tokens map[string]token
-	charts sync.Map // Ref@manifest digest -> *Chart
+
+	cacheMu sync.Mutex
+	cache   chartCache
 }
 
 type token struct {
@@ -189,14 +211,23 @@ func (c *Client) Chart(ctx context.Context, ref Ref, version string) (*Chart, er
 		return nil, err
 	}
 	key := ref.String() + "@" + digestOf(raw)
-	if cached, ok := c.charts.Load(key); ok {
-		return cached.(*Chart), nil
+	c.cacheMu.Lock()
+	cached := c.cache.get(key)
+	c.cacheMu.Unlock()
+	if cached != nil {
+		return cached, nil
 	}
 	chart, err := c.pull(ctx, ref, version, raw)
 	if err != nil {
 		return nil, err
 	}
-	c.charts.Store(key, chart)
+	limit := c.CacheBytes
+	if limit <= 0 {
+		limit = defaultCacheBytes
+	}
+	c.cacheMu.Lock()
+	c.cache.put(key, chart, limit)
+	c.cacheMu.Unlock()
 	return chart, nil
 }
 

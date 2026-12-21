@@ -53,10 +53,20 @@ request, so a rotated Secret is used without a restart. cluster-manager presents
 the registry's token endpoint (or to a registry that asks for Basic authentication), and follows a
 token endpoint over https only.
 
+The chart tools read with this credential for every signed-in caller, whatever the caller's own
+access to the registry: anyone who can call cluster-manager can list a listed registry's charts
+and read their default values and schemas. Put a private registry on the list only where that is
+acceptable.
+
 This credential is cluster-manager's own, for reading charts. Flux pulls a deployed chart with the
 pull Secret of the deployment, which is separate.
 
 ## Caching
 
 A chart archive is cached by the digest of its manifest. Every read asks the registry for the
-version's manifest again, so a tag that is pushed again is read again.
+version's manifest again, so a tag that is pushed again is read again. The cache holds at most
+128 MiB of chart files, the least recently read chart going first.
+
+A chart URL's repository must be a repository name as the OCI distribution spec defines it
+(lowercase components of letters and digits): anything else, escapes and `..` included, is refused
+before the registry is contacted.
