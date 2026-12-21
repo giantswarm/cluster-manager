@@ -44,11 +44,13 @@ const (
 	ToolListAppDeployments  = "list_app_deployments"
 	ToolGetAppDeployment    = "get_app_deployment"
 	ToolDeleteAppDeployment = "delete_app_deployment"
+	ToolCheckAppDeployment  = "check_app_deployment"
+	ToolCheckAppDeletion    = "check_app_deletion"
 )
 
 // ToolNames lists every tool the MCP server registers.
 func ToolNames() []string {
-	return []string{ToolGetInfo, ToolListClusters, ToolListReleases, ToolCreateCluster, ToolDeleteCluster, ToolListNodePools, ToolCreateNodePool, ToolDeleteNodePool, ToolEnableModelServing, ToolDisableModelServing, ToolRemoveModelCache, ToolListChartVersions, ToolGetChartDefaultValues, ToolGetChartValuesSchema, ToolDeployApp, ToolListAppDeployments, ToolGetAppDeployment, ToolDeleteAppDeployment}
+	return []string{ToolGetInfo, ToolListClusters, ToolListReleases, ToolCreateCluster, ToolDeleteCluster, ToolListNodePools, ToolCreateNodePool, ToolDeleteNodePool, ToolEnableModelServing, ToolDisableModelServing, ToolRemoveModelCache, ToolListChartVersions, ToolGetChartDefaultValues, ToolGetChartValuesSchema, ToolDeployApp, ToolListAppDeployments, ToolGetAppDeployment, ToolDeleteAppDeployment, ToolCheckAppDeployment, ToolCheckAppDeletion}
 }
 
 const (
@@ -112,9 +114,9 @@ type Modes struct {
 	CommitTools []string `json:"commitTools"`
 }
 
-// commitTools are the tools that take mode commit; every other write lands
-// in mode apply only.
-var commitTools = []string{ToolCreateCluster, ToolDeleteCluster, ToolCreateNodePool, ToolDeleteNodePool, ToolDeployApp, ToolDeleteAppDeployment}
+// commitTools are the tools that take mode commit — the checks of an app
+// deployment's writes with them; every other write lands in mode apply only.
+var commitTools = []string{ToolCreateCluster, ToolDeleteCluster, ToolCreateNodePool, ToolDeleteNodePool, ToolDeployApp, ToolDeleteAppDeployment, ToolCheckAppDeployment, ToolCheckAppDeletion}
 
 // NewMCPServer builds the MCP server exposing the tools. Results are JSON
 // text.
@@ -309,21 +311,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 				"Values are checked against the chart's schema and the objects in a server-side dry run as you before any write. "+
 				"An existing release is refused unless update; an edit keeps chart and target namespace, and is refused where list_app_deployments says it is not editable. "+
 				"Secret values and the registry password are never returned."),
-		clusterArg(),
-		namespaceArg(),
-		mcp.WithString(argChart, mcp.Required(), mcp.Description("The chart, oci://<registry>/<repository> (gsoci.azurecr.io/charts/giantswarm/<app>)")),
-		mcp.WithString(argName, mcp.Description("Release name: a DNS label of at most 53 characters; default <cluster>-<chart>")),
-		mcp.WithString(argVersion, mcp.Description("Chart version (list_chart_versions): the tag pinned with upgradePolicy none, the floor of the range otherwise; not taken with custom")),
-		mcp.WithString(argUpgradePolicy, mcp.Enum(upgradePolicies()...), mcp.Description("How it follows new versions: none (pinned, default), patch, minor, major, custom (range). An edit omitting all version settings keeps them")),
-		mcp.WithString(argRange, mcp.Description("The semver range of upgradePolicy custom, as Flux reads it (>=1.2.0 <2.0.0)")),
-		mcp.WithString(argSemverFilter, mcp.Description("Regular expression on the tags a range picks from (Flux's semverFilter)")),
-		mcp.WithBoolean(argIncludePrereleases, mcp.DefaultBool(false), mcp.Description("Let a range pick pre-release versions")),
-		mcp.WithString(argTargetNamespace, mcp.Description("Namespace in the cluster the chart installs into, created when missing; required for a new deployment, an edit keeps the deployment's")),
-		mcp.WithObject(argValues, mcp.Description("The chart's values, inline in the HelmRelease; YAML text is taken too. Omitted on an edit: kept; {} clears them")),
-		mcp.WithObject(argSecretValues, writeOnly(), mcp.Description("Values kept in the deployment's values Secret; YAML text is taken too. Omitted on an edit: the Secret stays as it is")),
-		mcp.WithString(argRegistryUsername, writeOnly(), mcp.Description("Username Flux pulls a private chart with, kept in the deployment's pull Secret")),
-		mcp.WithString(argRegistryPassword, writeOnly(), mcp.Description("Password or token for registryUsername. Omitted on an edit: the pull Secret stays as it is")),
-		mcp.WithBoolean(argUpdate, mcp.DefaultBool(false), mcp.Description("Edit the existing deployment of the name")),
+		deployAppArgs(),
 		modeArg("apply: land the objects as you, refused for a release Flux applies from git; commit: open the pull request as you, Secrets encrypted"),
 		dryRunArg("Render, check and compare only; nothing is written"),
 		mcp.WithIdempotentHintAnnotation(true),
@@ -364,7 +352,57 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 		mcp.WithOpenWorldHintAnnotation(true),
 	), t.deleteAppDeployment)
 
+	s.AddTool(mcp.NewTool(ToolCheckAppDeployment,
+		tooldescmcpgo.Describe("Check a deploy_app call without writing: its dry run, in either mode.",
+			"Takes deploy_app's input, less dryRun, and answers what deploy_app's dry run answers, refusals word for word: "+
+				"in mode apply the objects as the installation's server-side dry run as you sees them, in mode commit the pull request's files (a Secret's content never). "+
+				"Writes nothing, opens no branch and no pull request; secret values and the registry password are never returned."),
+		deployAppArgs(),
+		modeArg("apply: check the objects deploy_app would land as you; commit: check the pull request deploy_app would open as you"),
+		readOnly(),
+		mcp.WithOpenWorldHintAnnotation(true),
+	), t.checkAppDeployment)
+
+	s.AddTool(mcp.NewTool(ToolCheckAppDeletion,
+		tooldescmcpgo.Describe("Check a delete_app_deployment call without deleting: its dry run, in either mode.",
+			"Takes delete_app_deployment's input, less dryRun, and answers what its dry run answers, refusals word for word: "+
+				"what would be deleted as you (apply) or what the removal pull request would change (commit). Deletes nothing, opens no branch and no pull request."),
+		clusterArg(),
+		namespaceArg(),
+		mcp.WithString(argName, mcp.Required(), mcp.Description("Release name, as list_app_deployments names it")),
+		modeArg("apply: check what delete_app_deployment would remove as you; commit: check the removal pull request it would open as you"),
+		readOnly(),
+		mcp.WithOpenWorldHintAnnotation(true),
+	), t.checkAppDeletion)
+
 	return s
+}
+
+// deployAppArgs are deploy_app's arguments but mode and dryRun, which
+// check_app_deployment takes too.
+func deployAppArgs() mcp.ToolOption {
+	opts := []mcp.ToolOption{
+		clusterArg(),
+		namespaceArg(),
+		mcp.WithString(argChart, mcp.Required(), mcp.Description("The chart, oci://<registry>/<repository> (gsoci.azurecr.io/charts/giantswarm/<app>)")),
+		mcp.WithString(argName, mcp.Description("Release name: a DNS label of at most 53 characters; default <cluster>-<chart>")),
+		mcp.WithString(argVersion, mcp.Description("Chart version (list_chart_versions): the tag pinned with upgradePolicy none, the floor of the range otherwise; not taken with custom")),
+		mcp.WithString(argUpgradePolicy, mcp.Enum(upgradePolicies()...), mcp.Description("How it follows new versions: none (pinned, default), patch, minor, major, custom (range). An edit omitting all version settings keeps them")),
+		mcp.WithString(argRange, mcp.Description("The semver range of upgradePolicy custom, as Flux reads it (>=1.2.0 <2.0.0)")),
+		mcp.WithString(argSemverFilter, mcp.Description("Regular expression on the tags a range picks from (Flux's semverFilter)")),
+		mcp.WithBoolean(argIncludePrereleases, mcp.DefaultBool(false), mcp.Description("Let a range pick pre-release versions")),
+		mcp.WithString(argTargetNamespace, mcp.Description("Namespace in the cluster the chart installs into, created when missing; required for a new deployment, an edit keeps the deployment's")),
+		mcp.WithObject(argValues, mcp.Description("The chart's values, inline in the HelmRelease; YAML text is taken too. Omitted on an edit: kept; {} clears them")),
+		mcp.WithObject(argSecretValues, writeOnly(), mcp.Description("Values kept in the deployment's values Secret; YAML text is taken too. Omitted on an edit: the Secret stays as it is")),
+		mcp.WithString(argRegistryUsername, writeOnly(), mcp.Description("Username Flux pulls a private chart with, kept in the deployment's pull Secret")),
+		mcp.WithString(argRegistryPassword, writeOnly(), mcp.Description("Password or token for registryUsername. Omitted on an edit: the pull Secret stays as it is")),
+		mcp.WithBoolean(argUpdate, mcp.DefaultBool(false), mcp.Description("Edit the existing deployment of the name")),
+	}
+	return func(t *mcp.Tool) {
+		for _, o := range opts {
+			o(t)
+		}
+	}
 }
 
 // chartArg and versionArg name the app chart a chart tool reads.
@@ -386,6 +424,34 @@ func upgradePolicies() []string {
 }
 
 func (h *handlers) deployApp(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	in, err := deployAppInput(req)
+	if err != nil {
+		return errResult(err), nil
+	}
+	in.DryRun = req.GetBool(argDryRun, false)
+	return writeResult(h.svc.DeployApp(ctx, in))
+}
+
+// checkAppDeployment is deploy_app's dry run: the service forces it, a
+// dryRun argument cannot lift it.
+func (h *handlers) checkAppDeployment(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	in, err := deployAppInput(req)
+	if err != nil {
+		return errResult(err), nil
+	}
+	return writeResult(h.svc.CheckDeployApp(ctx, in))
+}
+
+// writeResult answers a write's result, or its refusal.
+func writeResult(out *tools.WriteResult, err error) (*mcp.CallToolResult, error) {
+	if err != nil {
+		return errResult(err), nil
+	}
+	return jsonResult(out)
+}
+
+// deployAppInput reads deploy_app's input but dryRun.
+func deployAppInput(req mcp.CallToolRequest) (tools.DeployAppInput, error) {
 	in := tools.DeployAppInput{
 		Namespace:          req.GetString(argNamespace, ""),
 		Name:               req.GetString(argName, ""),
@@ -399,26 +465,19 @@ func (h *handlers) deployApp(ctx context.Context, req mcp.CallToolRequest) (*mcp
 		RegistryPassword:   req.GetString(argRegistryPassword, ""),
 		Update:             req.GetBool(argUpdate, false),
 		Mode:               req.GetString(argMode, tools.ModeApply),
-		DryRun:             req.GetBool(argDryRun, false),
 	}
 	var err error
 	if in.Cluster, err = req.RequireString(argCluster); err != nil {
-		return errResult(err), nil
+		return in, err
 	}
 	if in.Chart, err = req.RequireString(argChart); err != nil {
-		return errResult(err), nil
+		return in, err
 	}
 	if in.Values, err = valuesArg(req, argValues); err != nil {
-		return errResult(err), nil
+		return in, err
 	}
-	if in.SecretValues, err = valuesArg(req, argSecretValues); err != nil {
-		return errResult(err), nil
-	}
-	result, err := h.svc.DeployApp(ctx, in)
-	if err != nil {
-		return errResult(err), nil
-	}
-	return jsonResult(result)
+	in.SecretValues, err = valuesArg(req, argSecretValues)
+	return in, err
 }
 
 func (h *handlers) listAppDeployments(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -450,23 +509,36 @@ func (h *handlers) getAppDeployment(ctx context.Context, req mcp.CallToolRequest
 }
 
 func (h *handlers) deleteAppDeployment(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	in := tools.DeleteAppInput{
-		Namespace: req.GetString(argNamespace, ""),
-		Mode:      req.GetString(argMode, tools.ModeApply),
-		DryRun:    req.GetBool(argDryRun, false),
-	}
-	var err error
-	if in.Cluster, err = req.RequireString(argCluster); err != nil {
-		return errResult(err), nil
-	}
-	if in.Name, err = req.RequireString(argName); err != nil {
-		return errResult(err), nil
-	}
-	out, err := h.svc.DeleteApp(ctx, in)
+	in, err := deleteAppInput(req)
 	if err != nil {
 		return errResult(err), nil
 	}
-	return jsonResult(out)
+	in.DryRun = req.GetBool(argDryRun, false)
+	return writeResult(h.svc.DeleteApp(ctx, in))
+}
+
+// checkAppDeletion is delete_app_deployment's dry run: the service forces
+// it, a dryRun argument cannot lift it.
+func (h *handlers) checkAppDeletion(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	in, err := deleteAppInput(req)
+	if err != nil {
+		return errResult(err), nil
+	}
+	return writeResult(h.svc.CheckDeleteApp(ctx, in))
+}
+
+// deleteAppInput reads delete_app_deployment's input but dryRun.
+func deleteAppInput(req mcp.CallToolRequest) (tools.DeleteAppInput, error) {
+	in := tools.DeleteAppInput{
+		Namespace: req.GetString(argNamespace, ""),
+		Mode:      req.GetString(argMode, tools.ModeApply),
+	}
+	var err error
+	if in.Cluster, err = req.RequireString(argCluster); err != nil {
+		return in, err
+	}
+	in.Name, err = req.RequireString(argName)
+	return in, err
 }
 
 // valuesArg reads a values argument given as an object or as YAML text; nil

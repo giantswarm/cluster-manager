@@ -304,6 +304,22 @@
                                 "tools": {
                                     "type": "object",
                                     "properties": {
+                                        "check_app_deletion": {
+                                            "type": "string",
+                                            "enum": [
+                                                "Allow",
+                                                "Ask",
+                                                "Block"
+                                            ]
+                                        },
+                                        "check_app_deployment": {
+                                            "type": "string",
+                                            "enum": [
+                                                "Allow",
+                                                "Ask",
+                                                "Block"
+                                            ]
+                                        },
                                         "create_cluster": {
                                             "type": "string",
                                             "enum": [
