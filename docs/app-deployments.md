@@ -173,3 +173,6 @@ caller for the schema check.
 
 On the Agent Platform, `deploy_app` and `delete_app_deployment` ask the person before they run
 (`approval.tools.<tool>: Ask`): chart text reaches agents through the chart tools, and it is the chart author's.
+`secretValues`, `registryUsername` and `registryPassword` are `writeOnly` in `deploy_app`'s input
+schema: muster's approval page shows them hidden, with their size, while the approval still binds
+their exact values. A muster that does not know `writeOnly` shows them in full.

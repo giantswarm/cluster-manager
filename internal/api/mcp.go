@@ -320,9 +320,9 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 		mcp.WithBoolean(argIncludePrereleases, mcp.DefaultBool(false), mcp.Description("Let a range pick pre-release versions")),
 		mcp.WithString(argTargetNamespace, mcp.Description("Namespace in the cluster the chart installs into, created when missing; required for a new deployment, an edit keeps the deployment's")),
 		mcp.WithObject(argValues, mcp.Description("The chart's values, inline in the HelmRelease; YAML text is taken too. Omitted on an edit: kept; {} clears them")),
-		mcp.WithObject(argSecretValues, mcp.Description("Values kept in the deployment's values Secret; YAML text is taken too. Omitted on an edit: the Secret stays as it is")),
-		mcp.WithString(argRegistryUsername, mcp.Description("Username Flux pulls a private chart with, kept in the deployment's pull Secret")),
-		mcp.WithString(argRegistryPassword, mcp.Description("Password or token for registryUsername. Omitted on an edit: the pull Secret stays as it is")),
+		mcp.WithObject(argSecretValues, writeOnly(), mcp.Description("Values kept in the deployment's values Secret; YAML text is taken too. Omitted on an edit: the Secret stays as it is")),
+		mcp.WithString(argRegistryUsername, writeOnly(), mcp.Description("Username Flux pulls a private chart with, kept in the deployment's pull Secret")),
+		mcp.WithString(argRegistryPassword, writeOnly(), mcp.Description("Password or token for registryUsername. Omitted on an edit: the pull Secret stays as it is")),
 		mcp.WithBoolean(argUpdate, mcp.DefaultBool(false), mcp.Description("Edit the existing deployment of the name")),
 		modeArg("apply: land the objects as you, refused for a release Flux applies from git; commit: open the pull request as you, Secrets encrypted"),
 		dryRunArg("Render, check and compare only; nothing is written"),
@@ -488,6 +488,13 @@ func valuesArg(req mcp.CallToolRequest, name string) (map[string]any, error) {
 	default:
 		return nil, fmt.Errorf("%s: want an object or YAML text, got %T", name, raw)
 	}
+}
+
+// writeOnly marks an argument as JSON Schema writeOnly: a secret the tool
+// takes and never returns. muster's approval page shows such an argument
+// hidden, while the approval still binds its exact value.
+func writeOnly() mcp.PropertyOption {
+	return func(schema map[string]any) { schema["writeOnly"] = true }
 }
 
 // readOnly annotates a tool that changes nothing; mcp-go defaults every tool

@@ -250,3 +250,22 @@ func TestNewMCPServer_AdvertisesTheGiantSwarmIcon(t *testing.T) {
 	assert.Equal(t, "cluster-manager", resp.Result.ServerInfo.Name)
 	assert.Equal(t, []mcp.Icon{brandmcpgo.GiantSwarmIcon()}, resp.Result.ServerInfo.Icons)
 }
+
+// TestDeployAppMarksItsSecretsWriteOnly: the secret values and the registry
+// credential are writeOnly in the input schema, so muster's approval page
+// shows them hidden.
+func TestDeployAppMarksItsSecretsWriteOnly(t *testing.T) {
+	var tool *mcp.Tool
+	for _, tl := range buildServer(true).ListTools() {
+		if tl.Tool.Name == ToolDeployApp {
+			tool = &tl.Tool
+		}
+	}
+	require.NotNil(t, tool)
+	for _, arg := range []string{argSecretValues, argRegistryUsername, argRegistryPassword} {
+		prop, _ := tool.InputSchema.Properties[arg].(map[string]any)
+		assert.Equal(t, true, prop["writeOnly"], arg)
+	}
+	prop, _ := tool.InputSchema.Properties[argValues].(map[string]any)
+	assert.Nil(t, prop["writeOnly"], "the values are shown")
+}

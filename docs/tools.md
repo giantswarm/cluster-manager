@@ -380,16 +380,19 @@ Writes an OCIRepository and a HelmRelease in the cluster's org namespace. The re
     },
     "registryPassword": {
       "description": "Password or token for registryUsername. Omitted on an edit: the pull Secret stays as it is",
-      "type": "string"
+      "type": "string",
+      "writeOnly": true
     },
     "registryUsername": {
       "description": "Username Flux pulls a private chart with, kept in the deployment's pull Secret",
-      "type": "string"
+      "type": "string",
+      "writeOnly": true
     },
     "secretValues": {
       "description": "Values kept in the deployment's values Secret; YAML text is taken too. Omitted on an edit: the Secret stays as it is",
       "properties": {},
-      "type": "object"
+      "type": "object",
+      "writeOnly": true
     },
     "semverFilter": {
       "description": "Regular expression on the tags a range picks from (Flux's semverFilter)",
