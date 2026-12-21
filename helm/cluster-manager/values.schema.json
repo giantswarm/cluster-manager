@@ -352,7 +352,31 @@
                                                 "Block"
                                             ]
                                         },
+                                        "get_chart_default_values": {
+                                            "type": "string",
+                                            "enum": [
+                                                "Allow",
+                                                "Ask",
+                                                "Block"
+                                            ]
+                                        },
+                                        "get_chart_values_schema": {
+                                            "type": "string",
+                                            "enum": [
+                                                "Allow",
+                                                "Ask",
+                                                "Block"
+                                            ]
+                                        },
                                         "get_info": {
+                                            "type": "string",
+                                            "enum": [
+                                                "Allow",
+                                                "Ask",
+                                                "Block"
+                                            ]
+                                        },
+                                        "list_chart_versions": {
                                             "type": "string",
                                             "enum": [
                                                 "Allow",

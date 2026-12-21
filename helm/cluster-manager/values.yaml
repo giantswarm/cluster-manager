@@ -385,6 +385,9 @@ muster:
         enable_model_serving: Allow  # @schema enum: [Allow, Ask, Block]
         disable_model_serving: Allow  # @schema enum: [Allow, Ask, Block]
         remove_model_cache: Allow  # @schema enum: [Allow, Ask, Block]
+        list_chart_versions: Allow  # @schema enum: [Allow, Ask, Block]
+        get_chart_default_values: Allow  # @schema enum: [Allow, Ask, Block]
+        get_chart_values_schema: Allow  # @schema enum: [Allow, Ask, Block]
     # -- How muster authenticates to this server; rendered only with
     # `oauth.enabled`. `forwardToken` makes muster forward the session's IdP
     # id_token byte-identical (the SSO path this chart trusts through its
