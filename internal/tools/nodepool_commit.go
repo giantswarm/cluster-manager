@@ -262,9 +262,15 @@ func commitNextStep(plan *commitPlan, res *CommitResult, dryRun bool, what, logi
 	case !plan.Changed():
 		return fmt.Sprintf("%s already carries %s: nothing to commit", res.Repository, what)
 	case dryRun:
-		return fmt.Sprintf("re-run without dryRun to open the pull request as %s in %s", login, res.Repository)
+		return dryRunNextStep(login, res)
 	}
 	return fmt.Sprintf("review and merge %s; %s", res.PullRequest, landed)
+}
+
+// dryRunNextStep is a commit-mode dry run's next step: the call again,
+// without dryRun.
+func dryRunNextStep(login string, res *CommitResult) string {
+	return fmt.Sprintf("re-run without dryRun to open the pull request as %s in %s", login, res.Repository)
 }
 
 func dedupe(list []string) []string {

@@ -158,7 +158,7 @@ func TestGetInfo(t *testing.T) {
 	assert.Equal(t, "test", info.Version)
 	assert.True(t, info.Modes.Apply)
 	assert.False(t, info.Modes.Commit, "commit mode follows the epic's first proof")
-	assert.Equal(t, []string{ToolCreateCluster, ToolDeleteCluster, ToolCreateNodePool, ToolDeleteNodePool, ToolDeployApp, ToolDeleteAppDeployment}, info.Modes.CommitTools)
+	assert.Equal(t, []string{ToolCreateCluster, ToolDeleteCluster, ToolCreateNodePool, ToolDeleteNodePool, ToolDeployApp, ToolDeleteAppDeployment, ToolCheckAppDeployment, ToolCheckAppDeletion}, info.Modes.CommitTools)
 	assert.Equal(t, ToolNames(), info.Tools)
 }
 
@@ -268,4 +268,52 @@ func TestDeployAppMarksItsSecretsWriteOnly(t *testing.T) {
 	}
 	prop, _ := tool.InputSchema.Properties[argValues].(map[string]any)
 	assert.Nil(t, prop["writeOnly"], "the values are shown")
+}
+
+// TestCheckToolsTakeTheWritesInputLessDryRun: check_app_deployment and
+// check_app_deletion take deploy_app's and delete_app_deployment's input
+// without dryRun — a check always dry-runs —, the secrets writeOnly.
+func TestCheckToolsTakeTheWritesInputLessDryRun(t *testing.T) {
+	byName := map[string]mcp.Tool{}
+	for _, tl := range buildServer(true).ListTools() {
+		byName[tl.Tool.Name] = tl.Tool
+	}
+	for check, write := range map[string]string{ToolCheckAppDeployment: ToolDeployApp, ToolCheckAppDeletion: ToolDeleteAppDeployment} {
+		c, w := byName[check], byName[write]
+		require.NotEmpty(t, c.Name, check)
+		assert.NotContains(t, c.InputSchema.Properties, argDryRun, check)
+		for arg, prop := range w.InputSchema.Properties {
+			if arg == argDryRun || arg == argMode {
+				continue
+			}
+			assert.Equal(t, prop, c.InputSchema.Properties[arg], "%s: %s as %s takes it", check, arg, write)
+		}
+		assert.Len(t, c.InputSchema.Properties, len(w.InputSchema.Properties)-1, check)
+		assert.Equal(t, w.InputSchema.Required, c.InputSchema.Required, check)
+		assert.Equal(t, mcp.ToBoolPtr(true), c.Annotations.ReadOnlyHint, check)
+	}
+}
+
+// TestCheckToolsRefuseInTheDryRunsWords: a check's refusal is the write's
+// dry run's, word for word, also when it is given dryRun false.
+func TestCheckToolsRefuseInTheDryRunsWords(t *testing.T) {
+	srv := newServer(t)
+	for check, tc := range map[string]struct {
+		write string
+		args  map[string]any
+	}{
+		ToolCheckAppDeployment: {ToolDeployApp, map[string]any{"cluster": "wc1", "chart": "oci://gsoci.azurecr.io/charts/giantswarm/hello", "version": "1.0.0", "targetNamespace": "hello"}},
+		ToolCheckAppDeletion:   {ToolDeleteAppDeployment, map[string]any{"cluster": "nope", "name": "hello"}},
+	} {
+		dryArgs := map[string]any{"dryRun": true}
+		checkArgs := map[string]any{"dryRun": false}
+		for k, v := range tc.args {
+			dryArgs[k], checkArgs[k] = v, v
+		}
+		dry, dryErr := callTool(t, srv, tc.write, dryArgs)
+		got, checkErr := callTool(t, srv, check, checkArgs)
+		require.True(t, dryErr, dry)
+		require.True(t, checkErr, got)
+		assert.Equal(t, dry, got, check)
+	}
 }

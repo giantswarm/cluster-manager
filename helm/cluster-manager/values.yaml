@@ -396,6 +396,10 @@ muster:
         # waits for the person's approval.
         deploy_app: Ask  # @schema enum: [Allow, Ask, Block]
         delete_app_deployment: Ask  # @schema enum: [Allow, Ask, Block]
+        # Their dry runs, which write nothing: a portal or an agent checks a
+        # deployment or a deletion without asking, the write itself asks.
+        check_app_deployment: Allow  # @schema enum: [Allow, Ask, Block]
+        check_app_deletion: Allow  # @schema enum: [Allow, Ask, Block]
         list_app_deployments: Allow  # @schema enum: [Allow, Ask, Block]
         get_app_deployment: Allow  # @schema enum: [Allow, Ask, Block]
     # -- How muster authenticates to this server; rendered only with

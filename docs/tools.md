@@ -4,6 +4,8 @@ Generated from the registered tools (`make tools-doc`); through muster every too
 
 | Tool | Kind |
 |---|---|
+| `check_app_deletion` | read-only |
+| `check_app_deployment` | read-only |
 | `create_cluster` | write |
 | `create_node_pool` | write |
 | `delete_app_deployment` | write, destructive |
@@ -22,6 +24,150 @@ Generated from the registered tools (`make tools-doc`); through muster every too
 | `list_node_pools` | read-only |
 | `list_releases` | read-only |
 | `remove_model_cache` | write, destructive |
+
+## `check_app_deletion`
+
+```text
+Check a delete_app_deployment call without deleting: its dry run, in either mode.
+
+Takes delete_app_deployment's input, less dryRun, and answers what its dry run answers, refusals word for word: what would be deleted as you (apply) or what the removal pull request would change (commit). Deletes nothing, opens no branch and no pull request.
+```
+
+```json
+{
+  "properties": {
+    "cluster": {
+      "description": "Cluster name",
+      "type": "string"
+    },
+    "mode": {
+      "default": "apply",
+      "description": "apply: check what delete_app_deployment would remove as you; commit: check the removal pull request it would open as you",
+      "enum": [
+        "apply",
+        "commit"
+      ],
+      "type": "string"
+    },
+    "name": {
+      "description": "Release name, as list_app_deployments names it",
+      "type": "string"
+    },
+    "namespace": {
+      "description": "Cluster namespace (org-<organization>); optional when the name is unique on the installation",
+      "type": "string"
+    }
+  },
+  "required": [
+    "cluster",
+    "name"
+  ],
+  "type": "object"
+}
+```
+
+## `check_app_deployment`
+
+```text
+Check a deploy_app call without writing: its dry run, in either mode.
+
+Takes deploy_app's input, less dryRun, and answers what deploy_app's dry run answers, refusals word for word: in mode apply the objects as the installation's server-side dry run as you sees them, in mode commit the pull request's files (a Secret's content never). Writes nothing, opens no branch and no pull request; secret values and the registry password are never returned.
+```
+
+```json
+{
+  "properties": {
+    "chart": {
+      "description": "The chart, oci://<registry>/<repository> (gsoci.azurecr.io/charts/giantswarm/<app>)",
+      "type": "string"
+    },
+    "cluster": {
+      "description": "Cluster name",
+      "type": "string"
+    },
+    "includePrereleases": {
+      "default": false,
+      "description": "Let a range pick pre-release versions",
+      "type": "boolean"
+    },
+    "mode": {
+      "default": "apply",
+      "description": "apply: check the objects deploy_app would land as you; commit: check the pull request deploy_app would open as you",
+      "enum": [
+        "apply",
+        "commit"
+      ],
+      "type": "string"
+    },
+    "name": {
+      "description": "Release name: a DNS label of at most 53 characters; default <cluster>-<chart>",
+      "type": "string"
+    },
+    "namespace": {
+      "description": "Cluster namespace (org-<organization>); optional when the name is unique on the installation",
+      "type": "string"
+    },
+    "range": {
+      "description": "The semver range of upgradePolicy custom, as Flux reads it (>=1.2.0 <2.0.0)",
+      "type": "string"
+    },
+    "registryPassword": {
+      "description": "Password or token for registryUsername. Omitted on an edit: the pull Secret stays as it is",
+      "type": "string",
+      "writeOnly": true
+    },
+    "registryUsername": {
+      "description": "Username Flux pulls a private chart with, kept in the deployment's pull Secret",
+      "type": "string",
+      "writeOnly": true
+    },
+    "secretValues": {
+      "description": "Values kept in the deployment's values Secret; YAML text is taken too. Omitted on an edit: the Secret stays as it is",
+      "properties": {},
+      "type": "object",
+      "writeOnly": true
+    },
+    "semverFilter": {
+      "description": "Regular expression on the tags a range picks from (Flux's semverFilter)",
+      "type": "string"
+    },
+    "targetNamespace": {
+      "description": "Namespace in the cluster the chart installs into, created when missing; required for a new deployment, an edit keeps the deployment's",
+      "type": "string"
+    },
+    "update": {
+      "default": false,
+      "description": "Edit the existing deployment of the name",
+      "type": "boolean"
+    },
+    "upgradePolicy": {
+      "description": "How it follows new versions: none (pinned, default), patch, minor, major, custom (range). An edit omitting all version settings keeps them",
+      "enum": [
+        "none",
+        "patch",
+        "minor",
+        "major",
+        "custom"
+      ],
+      "type": "string"
+    },
+    "values": {
+      "description": "The chart's values, inline in the HelmRelease; YAML text is taken too. Omitted on an edit: kept; {} clears them",
+      "properties": {},
+      "type": "object"
+    },
+    "version": {
+      "description": "Chart version (list_chart_versions): the tag pinned with upgradePolicy none, the floor of the range otherwise; not taken with custom",
+      "type": "string"
+    }
+  },
+  "required": [
+    "cluster",
+    "chart"
+  ],
+  "type": "object"
+}
+```
 
 ## `create_cluster`
 
@@ -206,7 +352,7 @@ Only where list_app_deployments says it is editable. Every object must be the de
     },
     "dryRun": {
       "default": false,
-      "description": "List what would be deleted; nothing is deleted",
+      "description": "List what would be deleted, each delete checked as you by the API server (mode apply) or the removal pull request (commit); nothing is deleted",
       "type": "boolean"
     },
     "mode": {

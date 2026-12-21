@@ -6,6 +6,9 @@ Every write tool takes `dryRun` (the rendered manifests, or on a re-run the diff
 `delete_app_deployment`) opens the pull
 request as the caller in the git repository that owns the cluster, or for a new cluster its
 organization, instead — see [Commit mode](commit-mode.md).
+`check_app_deployment` and `check_app_deletion` are `deploy_app`'s and `delete_app_deployment`'s
+dry runs as read-only tools, in either mode — see
+[App deployments](app-deployments.md#checking-without-writing).
 
 An apply answers within the aggregator's deadline for a tool call: everything it reads is read
 once and concurrently before anything is composed, the objects are planned together (every

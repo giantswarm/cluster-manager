@@ -4,7 +4,9 @@
 `list_app_deployments` and `get_app_deployment` read a cluster's deployments, and
 `delete_app_deployment` removes one. The writes land the objects as the caller (mode `apply`), or
 open a pull request as the caller in the repository that owns the cluster (mode `commit`, see
-[Commit mode](#commit-mode) below).
+[Commit mode](#commit-mode) below). `check_app_deployment` and `check_app_deletion` are the two
+writes' dry runs as read-only tools, which do not ask for approval (see
+[Checking without writing](#checking-without-writing) below).
 
 ## What it writes
 
@@ -106,6 +108,11 @@ for a deployment cluster-manager did not write, carrying neither cluster-manager
 deployment's label. Otherwise nothing is deleted. A pull Secret the OCIRepository names under
 another name may be shared, so it is kept and the answer says so.
 
+A dry run (`dryRun`, or `check_app_deletion`) in mode `apply` sends each of these deletes to the
+installation as a server-side dry run (`dryRun=All`) as the caller, so RBAC and admission refuse
+there what they would refuse the delete; the refusal names each refused object. Nothing is
+deleted.
+
 The delete is refused when:
 
 - any object of the deployment is applied from git, not only the HelmRelease: Flux would apply it
@@ -164,6 +171,27 @@ Flux applies the merge.
 where the server offers commit mode, `commit` alone for one applied from git by the Kustomization
 that lands cluster-manager's directory of the cluster. The call checks that its file is there.
 
+## Checking without writing
+
+`check_app_deployment` takes `deploy_app`'s input and `check_app_deletion` takes
+`delete_app_deployment`'s, both without `dryRun`. Each runs the write's dry run, whatever a
+`dryRun` argument says, and answers exactly what that dry run answers: the same result
+(`dryRun: true`) and refusals in the same words. In mode `apply` the installation answers as the
+caller, in a server-side dry run: of each object `deploy_app` would apply, and of each delete
+`delete_app_deployment` would send. In mode `commit` the answer is the pull request's files, a
+secret file's content never, with no branch and no pull request created; like the write, it
+needs the caller's GitHub grant. Only the next step differs: where the write's dry run says to
+re-run without `dryRun`, a check says to call `deploy_app` or `delete_app_deployment` with the
+same input. Neither tool writes, deletes or opens anything, so both are read-only
+(`readOnlyHint`) and `Allow` in the chart's `approval.tools`. A portal or an agent checks a
+deployment or a deletion in either mode without asking the person, and only the write itself
+asks. `deploy_app` and `delete_app_deployment` keep `dryRun`, which still asks like any call of
+theirs: muster decides approval by the tool's name, never by its arguments.
+
+On a governed platform muster asks an agent caller before every tool not on its safe list,
+whatever the chart says: there an agent's check asks too, unless muster's governance configuration
+puts the check tools on that list.
+
 ## Secrets
 
 Secret values and the registry password never appear in the answer, in an error or in the log:
@@ -173,6 +201,7 @@ caller for the schema check.
 
 On the Agent Platform, `deploy_app` and `delete_app_deployment` ask the person before they run
 (`approval.tools.<tool>: Ask`): chart text reaches agents through the chart tools, and it is the chart author's.
-`secretValues`, `registryUsername` and `registryPassword` are `writeOnly` in `deploy_app`'s input
-schema: muster's approval page shows them hidden, with their size, while the approval still binds
+Their checks answer under the same rules: no secret value or password in the answer.
+`secretValues`, `registryUsername` and `registryPassword` are `writeOnly` in `deploy_app`'s and
+`check_app_deployment`'s input schemas: muster's approval page shows them hidden, with their size, while the approval still binds
 their exact values. A muster that does not know `writeOnly` shows them in full.

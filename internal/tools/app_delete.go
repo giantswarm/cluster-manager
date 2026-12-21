@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/giantswarm/gitops-commit/manifest"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -143,6 +144,7 @@ func (s *Service) DeleteApp(ctx context.Context, in DeleteAppInput) (*WriteResul
 	}
 
 	var plans []deletePlan
+	var removes []*unstructured.Unstructured
 	inGitOf := map[*unstructured.Unstructured]string{}
 	for _, t := range targets {
 		if !t.ours(name, adopt) {
@@ -156,6 +158,7 @@ func (s *Service) DeleteApp(ctx context.Context, in DeleteAppInput) (*WriteResul
 		if ks != "" && in.Mode != ModeCommit {
 			return nil, &ErrRefused{Reason: fmt.Sprintf("%s %s/%s is applied from git by Flux Kustomization %s: remove the deployment from the git repository (mode commit), or Flux would apply it again", t.obj.GetKind(), ns, t.obj.GetName(), ks)}
 		}
+		removes = append(removes, t.obj)
 		plans = append(plans, deletePlan{
 			res: dyn.Resource(t.gvr).Namespace(ns),
 			act: ObjectAction{APIVersion: t.obj.GetAPIVersion(), Kind: t.obj.GetKind(), Name: t.obj.GetName(), Namespace: ns},
@@ -173,6 +176,13 @@ func (s *Service) DeleteApp(ctx context.Context, in DeleteAppInput) (*WriteResul
 		}
 		logApplied(ctx, "delete_app_deployment", out, start, 0)
 		return out, nil
+	}
+	if in.DryRun {
+		// The installation's own verdict on each delete, as the caller:
+		// RBAC and admission refuse here what they would refuse the delete.
+		if err := dryRunApp(ctx, k, manifest.Change{Remove: removes, Prune: true}); err != nil {
+			return nil, err
+		}
 	}
 	if err := deletePlanned(ctx, plans, in.DryRun, out); err != nil {
 		// Some may be gone already, the release first: say which, and
