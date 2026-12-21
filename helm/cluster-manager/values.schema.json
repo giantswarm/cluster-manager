@@ -8,6 +8,32 @@
             "description": "Affinity.",
             "additionalProperties": true
         },
+        "appCharts": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "registries": {
+                    "type": "array",
+                    "description": "Registries the app chart tools read charts from and deploy charts from, matched by exact host (and port). A chart in any other registry is refused. `credentialsSecret` names a Secret in the release's namespace with the keys `username` and `password`, the read credential cluster-manager pulls that registry's charts with; empty reads it anonymously. This credential is cluster-manager's own: Flux pulls a deployed chart with the pull Secret the person enters for the deployment.",
+                    "items": {
+                        "type": "object",
+                        "required": [
+                            "host"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                            "credentialsSecret": {
+                                "type": "string"
+                            },
+                            "host": {
+                                "type": "string",
+                                "minLength": 1
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "baseDomain": {
             "type": "string"
         },
@@ -606,7 +632,7 @@
                     "properties": {
                         "enabled": {
                             "type": "boolean",
-                            "description": "Call the Kubernetes API as the caller: everything a request does presents the caller's IdP token, so the caller's RBAC governs — the apiserver must trust the IdP and the token's audience (a Dex install lists that audience in `muster.mcpServer.auth.requiredAudiences`; a Google install's client id is the apiserver's `--oidc-client-id`). This is cluster-manager's rule (every write as the person), so it is on by default and takes effect with `oauth.enabled`. The ServiceAccount then holds no permissions: the chart renders no RBAC for it (`rbac.create` is moot)."
+                            "description": "Call the Kubernetes API as the caller: everything a request does presents the caller's IdP token, so the caller's RBAC governs — the apiserver must trust the IdP and the token's audience (a Dex install lists that audience in `muster.mcpServer.auth.requiredAudiences`; a is cluster-manager's rule (every write as the person), so it is on by default and takes effect with `oauth.enabled`. The ServiceAccount then holds no permissions: the chart renders no RBAC for it (`rbac.create` is moot)."
                         }
                     }
                 },

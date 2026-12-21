@@ -311,3 +311,23 @@ the chart renders from clientSecret.
 {{- define "cluster-manager.githubTokenExchangeSecretName" -}}
 {{- .Values.github.tokenExchange.existingSecret | default (printf "%s-github-token-exchange" (include "cluster-manager.fullname" .)) }}
 {{- end }}
+
+{{/*
+The allow-listed registry hosts, comma-separated, for --registries.
+*/}}
+{{- define "cluster-manager.registryHosts" -}}
+{{- $hosts := list }}
+{{- range .Values.appCharts.registries }}
+{{- $hosts = append $hosts (lower .host) }}
+{{- end }}
+{{- join "," $hosts }}
+{{- end }}
+
+{{/*
+Non-empty when any allow-listed registry has a read credential.
+*/}}
+{{- define "cluster-manager.registryCredentials" -}}
+{{- range .Values.appCharts.registries }}
+{{- if .credentialsSecret }}true{{ end }}
+{{- end }}
+{{- end }}

@@ -118,6 +118,18 @@ flux:
   # cluster included. Empty renders none, for a lab without the policy.
   tenantServiceAccount: automation
 
+appCharts:
+  # -- Registries the app chart tools read charts from and deploy charts from,
+  # matched by exact host (and port). A chart in any other registry is refused.
+  # `credentialsSecret` names a Secret in the release's namespace with the keys
+  # `username` and `password`, the read credential cluster-manager pulls that
+  # registry's charts with; empty reads it anonymously. This credential is
+  # cluster-manager's own: Flux pulls a deployed chart with the pull Secret the
+  # person enters for the deployment.
+  registries:  # @schema item: object ; itemRequired: [host] ; itemProperties: {host: {type: string, minLength: 1}, credentialsSecret: {type: string}}
+    - host: gsoci.azurecr.io
+      credentialsSecret: ""
+
 mcp:
   # -- Serve the MCP streamable-HTTP endpoint (the server's only surface).
   enabled: true

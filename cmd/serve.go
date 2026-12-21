@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -44,6 +45,8 @@ type serveOptions struct {
 	certificateIssuer     string
 	operatorDCGMExporter  bool
 	applyBudget           time.Duration
+	registries            []string
+	registryCredentials   string
 
 	mcpEnabled bool
 	mcpPath    string
@@ -96,6 +99,8 @@ environment variable named next to it; flags win over the environment.`,
 	f.StringVar(&o.servingNamespace, "serving-namespace", envOr("CLUSTER_MANAGER_SERVING_NAMESPACE", "model-serving"), "Namespace on a serving cluster where LLMInferenceServices go, named in the registered kserve backend (CLUSTER_MANAGER_SERVING_NAMESPACE)")
 	f.StringVar(&o.servingCacheClaim, "serving-cache-claim", envOr("CLUSTER_MANAGER_SERVING_CACHE_CLAIM", tools.DefaultCacheClaimName), "Base name of the model cache PersistentVolumeClaims in the serving namespace (the connectivity chart's default modelServing.cache.pvc.name; the claim of a zone is <name>-<zone>): create_node_pool composes the zone's claim into the pool's slice and pins the pool's nodes to the zone, list_clusters names every claim (CLUSTER_MANAGER_SERVING_CACHE_CLAIM)")
 	f.StringVar(&o.sliceChartVersion, "slice-chart-version", envOr("CLUSTER_MANAGER_SLICE_CHART_VERSION", ""), "Pin the <cluster>-agent-platform slice release's agent-platform chart to this exact version; empty follows the chart from the version the installation's own platform release runs, at least "+compose.MinSliceChartVersion+" (CLUSTER_MANAGER_SLICE_CHART_VERSION)")
+	f.StringSliceVar(&o.registries, "registries", envList("CLUSTER_MANAGER_REGISTRIES", []string{registry.DefaultRegistry}), "Registry hosts the app chart tools read and deploy from, matched exactly (host and optional port); empty allows none (CLUSTER_MANAGER_REGISTRIES, comma-separated)")
+	f.StringVar(&o.registryCredentials, "registry-credentials-dir", envOr("CLUSTER_MANAGER_REGISTRY_CREDENTIALS_DIR", ""), "Directory with one subdirectory per registry host holding the files username and password, the read credential cluster-manager pulls that registry's charts with; a host without one is read anonymously (CLUSTER_MANAGER_REGISTRY_CREDENTIALS_DIR)")
 	f.StringVar(&o.tenantServiceAccount, "tenant-service-account", envOr("CLUSTER_MANAGER_TENANT_SERVICE_ACCOUNT", compose.DefaultTenantServiceAccount), "ServiceAccount in every org namespace the installation's Flux runs a composed release under when its objects live in that namespace (the pool release, the <cluster>-agent-platform slice release); the org's tenant ServiceAccount on Giant Swarm installations, empty renders none (CLUSTER_MANAGER_TENANT_SERVICE_ACCOUNT)")
 	f.StringVar(&o.certificateIssuer, "models-certificate-issuer", envOr("CLUSTER_MANAGER_MODELS_CERTIFICATE_ISSUER", compose.DefaultCertificateIssuer), "cert-manager ClusterIssuer the <cluster>-agent-platform slice release asks for the models host's certificate when the platform's wildcard is not usable (a workload cluster; the own cluster when the platform's release names no gatewayApi.gateway.tls.secretName); empty composes none (CLUSTER_MANAGER_MODELS_CERTIFICATE_ISSUER)")
 	f.BoolVar(&o.operatorDCGMExporter, "gpu-operator-dcgm-exporter", envBool("CLUSTER_MANAGER_GPU_OPERATOR_DCGM_EXPORTER", false), "Run NVIDIA's DCGM exporter on the GPU pools' nodes through the composed <cluster>-gpu-operator release (its dcgmExporter.enabled), for an installation whose observability scrapes it; off by default — nothing scrapes it out of the box, and on a fresh pool node it is an image pull and a pod initialising DCGM on the GPU while the device plugin brings nvidia.com/gpu up (CLUSTER_MANAGER_GPU_OPERATOR_DCGM_EXPORTER)")
@@ -212,10 +217,16 @@ func runServe(ctx context.Context, o *serveOptions) error {
 	if toolsCfg.ClusterOIDC, err = o.clusterOIDC(oauthSettings, log); err != nil {
 		return err
 	}
+	allowed, err := registry.NewAllowList(o.registries)
+	if err != nil {
+		return fmt.Errorf("--registries: %w", err)
+	}
 	opts := []tools.Option{
-		// The platform's charts from their registry, anonymously: what the
-		// slice would install is read from there before it exists.
-		tools.WithChartReader(&registry.Client{HTTP: &http.Client{Timeout: 20 * time.Second}}),
+		// The platform's charts from their registry: what the slice would
+		// install is read from there before it exists. A registry with a read
+		// credential under --registry-credentials-dir is read with it.
+		tools.WithChartReader(&registry.Client{HTTP: &http.Client{Timeout: 20 * time.Second}, Credentials: registry.DirCredentials(o.registryCredentials)}),
+		tools.WithRegistries(allowed),
 		tools.WithSOAQuerier(zones),
 	}
 	if o.githubExchangeEndpoint != "" {
@@ -248,6 +259,22 @@ func runServe(ctx context.Context, o *serveOptions) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return srv.Run(ctx)
+}
+
+// envList reads a comma-separated list from the environment; def when the
+// variable is unset.
+func envList(key string, def []string) []string {
+	v, ok := os.LookupEnv(key)
+	if !ok {
+		return def
+	}
+	var out []string
+	for _, item := range strings.Split(v, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func envOr(key, def string) string {
