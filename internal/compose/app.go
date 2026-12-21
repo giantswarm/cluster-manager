@@ -109,6 +109,19 @@ func DefaultAppReleaseName(cluster string, chart registry.Ref) string {
 	return cluster + "-" + ChartName(chart)
 }
 
+// reservedRelease names the cluster-manager release of the cluster that
+// carries name, empty when none does. A pool release (`<cluster>-<pool>`) is
+// not known here: the tools refuse a name that is taken on the installation.
+func reservedRelease(cluster, name string) string {
+	switch name {
+	case OperatorReleaseName(cluster):
+		return "GPU operator"
+	case SliceReleaseName(cluster):
+		return "Agent Platform slice"
+	}
+	return ""
+}
+
 // Validate checks the spec before anything is composed; each problem is
 // named, so a caller can fix them in one go.
 func (s AppDeploymentSpec) Validate() error {
@@ -120,6 +133,9 @@ func (s AppDeploymentSpec) Validate() error {
 		errs = append(errs, fmt.Errorf("release name %q: %s", s.Name, strings.Join(msgs, "; ")))
 	} else if len(s.Name) > MaxReleaseName {
 		errs = append(errs, fmt.Errorf("release name %q: at most %d characters (Helm's limit)", s.Name, MaxReleaseName))
+	}
+	if reserved := reservedRelease(s.Cluster.Name, s.Name); reserved != "" {
+		errs = append(errs, fmt.Errorf("release name %q is cluster-manager's %s release of the cluster: choose another name", s.Name, reserved))
 	}
 	if msgs := validation.IsDNS1123Label(s.TargetNamespace); len(msgs) > 0 {
 		errs = append(errs, fmt.Errorf("target namespace %q: %s", s.TargetNamespace, strings.Join(msgs, "; ")))
@@ -148,7 +164,10 @@ func (s AppDeploymentSpec) policy() UpgradePolicy {
 // Deployment template rendered it: an exact tag, or a range from the version
 // (`~` for patches, `^` for minors — or `<1.0.0` from a 0.x version, where
 // `^` admits patches only —, `>=` for majors), with a `-0` floor when
-// pre-releases are included, and the custom range verbatim.
+// pre-releases are included, and the custom range verbatim. A pre-release
+// floor admits pre-releases across the whole range, so an explicit upper
+// bound is the next version's lowest pre-release (`<1.0.0-0`); `~` and `^`
+// already stop there.
 func (s AppDeploymentSpec) sourceRef() (map[string]any, error) {
 	if s.Version == "" && s.policy() != UpgradeCustom {
 		return nil, errors.New("the chart version is required")
@@ -191,7 +210,14 @@ func (s AppDeploymentSpec) sourceRef() (map[string]any, error) {
 			rng = "~" + floor
 		case UpgradeMinor:
 			if v.Major() == 0 {
-				rng = ">=" + floor + " <1.0.0"
+				// With a pre-release floor the library admits pre-releases
+				// for the whole range, so the bound is 1.0.0's lowest
+				// pre-release, or 1.0.0-rc.1 would satisfy it.
+				upper := "1.0.0"
+				if strings.Contains(floor, "-") {
+					upper += "-0"
+				}
+				rng = ">=" + floor + " <" + upper
 			} else {
 				rng = "^" + floor
 			}
@@ -245,7 +271,10 @@ func AppDeployment(s AppDeploymentSpec) ([]*unstructured.Unstructured, error) {
 	}
 	objs = append(objs, object(OCIRepositoryGVR, "OCIRepository", meta(s.Name), map[string]any{"spec": sourceSpec}))
 
-	spec := helmReleaseSpec(s.Name, false, s.Values)
+	// CRDs are created and replaced on install and upgrade: a release that
+	// follows a range takes new chart versions on its own, and helm-controller
+	// skips a chart's CRDs on upgrade unless told otherwise.
+	spec := helmReleaseSpec(s.Name, true, s.Values)
 	if len(s.Values) == 0 {
 		delete(spec, "values")
 	}

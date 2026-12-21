@@ -61,6 +61,9 @@ func TestAppDeploymentShape(t *testing.T) {
 	assert.Equal(t, "hello", spec["targetNamespace"])
 	assert.Equal(t, "hello", spec["storageNamespace"])
 	assert.Equal(t, true, spec["install"].(map[string]any)["createNamespace"])
+	assert.Equal(t, "CreateReplace", spec["install"].(map[string]any)["crds"])
+	assert.Equal(t, "CreateReplace", spec["upgrade"].(map[string]any)["crds"], "a release that follows a range gets its chart's new CRDs")
+	assert.Equal(t, "demo-hello", spec["releaseName"])
 	assert.Equal(t, map[string]any{"replicas": int64(2)}, spec["values"])
 	assert.NotContains(t, spec, "valuesFrom")
 
@@ -91,7 +94,8 @@ func TestAppDeploymentRanges(t *testing.T) {
 		{"minor", "1.2.3", UpgradeMinor, "", false, "^1.2.3"},
 		{"minor with pre-releases", "1.2.3", UpgradeMinor, "", true, "^1.2.3-0"},
 		{"minor from 0.x names the next major", "0.4.1", UpgradeMinor, "", false, ">=0.4.1 <1.0.0"},
-		{"minor from v0.x", "v0.4.1", UpgradeMinor, "", true, ">=v0.4.1-0 <1.0.0"},
+		{"minor from v0.x with pre-releases stops before 1.0.0's", "v0.4.1", UpgradeMinor, "", true, ">=v0.4.1-0 <1.0.0-0"},
+		{"minor from a 0.x pre-release stops before 1.0.0's", "0.4.1-rc.1", UpgradeMinor, "", false, ">=0.4.1-rc.1 <1.0.0-0"},
 		{"major", "1.2.3", UpgradeMajor, "", false, ">=1.2.3"},
 		{"a pre-release version keeps its own floor", "1.2.3-rc.1", UpgradeMajor, "", true, ">=1.2.3-rc.1"},
 		{"custom verbatim", "", UpgradeCustom, " >=1.0.0-0 <2.0.0-0 ", false, ">=1.0.0-0 <2.0.0-0"},
@@ -190,6 +194,8 @@ func TestAppDeploymentRefusals(t *testing.T) {
 		{"range without custom", func(s *AppDeploymentSpec) { s.Policy, s.Range = UpgradePatch, ">=1.0.0" }, "only taken with the custom"},
 		{"filter with a pin", func(s *AppDeploymentSpec) { s.SemverFilter = "x" }, "applies to a range"},
 		{"bad filter", func(s *AppDeploymentSpec) { s.Policy, s.SemverFilter = UpgradeMajor, "(" }, "semver filter"},
+		{"the operator's name", func(s *AppDeploymentSpec) { s.Name = OperatorReleaseName("demo") }, "GPU operator release"},
+		{"the slice's name", func(s *AppDeploymentSpec) { s.Name = SliceReleaseName("demo") }, "Agent Platform slice release"},
 		{"half a credential", func(s *AppDeploymentSpec) { s.Pull = &RegistryCredential{Username: "reader"} }, "both a username and a password"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -204,4 +210,35 @@ func TestAppDeploymentRefusals(t *testing.T) {
 
 func TestDefaultAppReleaseName(t *testing.T) {
 	assert.Equal(t, "demo-hello", DefaultAppReleaseName("demo", registry.Ref{Host: "h", Path: "charts/giantswarm/hello"}))
+}
+
+// TestAppRangesStopBeforeTheNextMajor checks the rendered ranges against the
+// library Flux resolves them with: no policy short of major reaches the next
+// major's pre-releases.
+func TestAppRangesStopBeforeTheNextMajor(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		policy  UpgradePolicy
+		admit   []string
+		refuse  []string
+	}{
+		{"0.4.1", UpgradeMinor, []string{"0.4.2-rc.1", "0.9.0"}, []string{"1.0.0-rc.1", "1.0.0"}},
+		{"1.2.3", UpgradeMinor, []string{"1.3.0-rc.1", "1.9.0"}, []string{"2.0.0-rc.1", "2.0.0"}},
+		{"1.2.3", UpgradePatch, []string{"1.2.4-rc.1", "1.2.9"}, []string{"1.3.0-rc.1", "1.3.0"}},
+	} {
+		s := appSpec()
+		s.Version, s.Policy, s.IncludePrereleases = tc.version, tc.policy, true
+		objs, err := AppDeployment(s)
+		require.NoError(t, err)
+		rng, _, _ := unstructured.NestedString(byKind(objs, "OCIRepository", s.Name).Object, "spec", "ref", "semver")
+		for _, v := range tc.admit {
+			got, err := registry.Resolve([]string{v}, rng, "")
+			require.NoError(t, err, "%s admits %s", rng, v)
+			assert.Equal(t, v, got)
+		}
+		for _, v := range tc.refuse {
+			_, err := registry.Resolve([]string{v}, rng, "")
+			assert.Error(t, err, "%s must not admit %s", rng, v)
+		}
+	}
 }

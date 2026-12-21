@@ -24,9 +24,27 @@ func (r *AppEditRefusal) Error() string { return r.Reason }
 // sits in cluster-manager's directory — are the caller's.
 //
 // The HelmRelease need not be cluster-manager's: one the legacy App
-// Deployment template wrote in the same shape is edited as well.
+// Deployment template wrote in the same shape is edited as well. One of
+// cluster-manager's other releases (the GPU operator, the slice, a pool) is
+// never an app deployment. Its Helm release name and storage namespace must
+// be the ones AppDeployment renders, or an edit would make helm-controller
+// uninstall and reinstall the app.
 func AppEditable(hr *unstructured.Unstructured) *AppEditRefusal {
 	name := hr.GetName()
+	if l := hr.GetLabels(); l[LabelManagedBy] == ManagedBy && l[LabelDeployment] != name {
+		return &AppEditRefusal{Reason: fmt.Sprintf("%s is one of cluster-manager's own releases, not an app deployment", name)}
+	}
+	target, _, _ := unstructured.NestedString(hr.Object, "spec", "targetNamespace")
+	if helm := helmReleaseName(hr, target); helm != name {
+		return &AppEditRefusal{Reason: fmt.Sprintf("%s runs as the Helm release %s; cluster-manager edits a release whose Helm release name is its own name, since changing it would uninstall and reinstall the app", name, helm)}
+	}
+	storage, _, _ := unstructured.NestedString(hr.Object, "spec", "storageNamespace")
+	if storage == "" {
+		storage = hr.GetNamespace()
+	}
+	if storage != target {
+		return &AppEditRefusal{Reason: fmt.Sprintf("%s keeps its Helm release in %s, not in its target namespace %q; cluster-manager edits a release stored where it installs, since moving it would reinstall the app", name, storage, target)}
+	}
 	kind, _, _ := unstructured.NestedString(hr.Object, "spec", "chartRef", "kind")
 	if kind != "OCIRepository" {
 		if _, ok, _ := unstructured.NestedMap(hr.Object, "spec", "chart"); ok {
@@ -65,4 +83,17 @@ func AppEditable(hr *unstructured.Unstructured) *AppEditRefusal {
 		return &AppEditRefusal{Reason: fmt.Sprintf("%s is delivered through %s, not through its cluster's %s", name, secret, KubeconfigSecretName(cluster))}
 	}
 	return nil
+}
+
+// helmReleaseName is the name helm-controller gives the Helm release of hr:
+// spec.releaseName, else `<targetNamespace>-<name>` with a target namespace,
+// else the HelmRelease's name.
+func helmReleaseName(hr *unstructured.Unstructured, target string) string {
+	if n, _, _ := unstructured.NestedString(hr.Object, "spec", "releaseName"); n != "" {
+		return n
+	}
+	if target != "" {
+		return target + "-" + hr.GetName()
+	}
+	return hr.GetName()
 }

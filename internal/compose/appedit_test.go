@@ -57,6 +57,20 @@ func TestAppEditable(t *testing.T) {
 		{"target path", func(hr *unstructured.Unstructured) {
 			_ = unstructured.SetNestedSlice(hr.Object, []any{map[string]any{"kind": "Secret", "name": "demo-hello-values", "targetPath": "a.b"}}, "spec", "valuesFrom")
 		}, "into a.b"},
+		{"another deployment's label", func(hr *unstructured.Unstructured) {
+			labels := hr.GetLabels()
+			labels[LabelDeployment] = "demo-other"
+			hr.SetLabels(labels)
+		}, "cluster-manager's own releases"},
+		{"Helm release name differs", func(hr *unstructured.Unstructured) {
+			_ = unstructured.SetNestedField(hr.Object, "hello", "spec", "releaseName")
+		}, "runs as the Helm release hello"},
+		{"no releaseName with a target namespace", func(hr *unstructured.Unstructured) {
+			unstructured.RemoveNestedField(hr.Object, "spec", "releaseName")
+		}, "runs as the Helm release hello-demo-hello"},
+		{"stored elsewhere", func(hr *unstructured.Unstructured) {
+			unstructured.RemoveNestedField(hr.Object, "spec", "storageNamespace")
+		}, "keeps its Helm release in org-acme"},
 		{"no cluster label", func(hr *unstructured.Unstructured) {
 			hr.SetLabels(map[string]string{})
 		}, "names no workload cluster"},
@@ -74,6 +88,16 @@ func TestAppEditable(t *testing.T) {
 			require.NotNil(t, r)
 			assert.Contains(t, r.Reason, tc.want)
 		})
+	}
+
+	// cluster-manager's GPU operator release passes every structural row
+	// but is no app deployment.
+	for _, o := range Operator(Cluster{Name: "demo", Namespace: "org-acme"}, OperatorRow{}, nil, OperatorOptions{}) {
+		if o.GetKind() == "HelmRelease" {
+			r := AppEditable(o)
+			require.NotNil(t, r, "the operator release")
+			assert.Contains(t, r.Reason, "cluster-manager's own releases")
+		}
 	}
 
 	// The legacy template's shape: no managed-by label, no valuesFrom.
