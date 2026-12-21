@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/giantswarm/gitops-commit/dryrun"
@@ -177,6 +179,11 @@ func (s *Service) DeployApp(ctx context.Context, in DeployAppInput) (*WriteResul
 	if err != nil {
 		return nil, &ErrRefused{Reason: err.Error()}
 	}
+	if edit != nil {
+		if err := edit.keepsEverything(objs); err != nil {
+			return nil, err
+		}
+	}
 	info := appInfo(spec, objs)
 	if info.Resolves, err = s.resolveAppVersion(ctx, ref, info); err != nil {
 		return nil, err
@@ -283,6 +290,12 @@ func (e *appEdit) fit(spec *compose.AppDeploymentSpec, ref registry.Ref) error {
 	default:
 		return &ErrRefused{Reason: fmt.Sprintf("%s installs into namespace %s: an edit keeps it, since moving the release reinstalls the app", name, target)}
 	}
+	if spec.Values == nil {
+		spec.Values, _, _ = unstructured.NestedMap(e.release.Object, "spec", "values")
+	}
+	if err := e.fitVersion(spec); err != nil {
+		return err
+	}
 	if spec.SecretValues == nil && e.valuesSecret != "" {
 		spec.KeepValuesSecret = true
 	}
@@ -291,6 +304,78 @@ func (e *appEdit) fit(spec *compose.AppDeploymentSpec, ref registry.Ref) error {
 			return &ErrRefused{Reason: fmt.Sprintf("%s pulls its chart with Secret %s, not its own %s: enter the registry username and password to replace it", name, e.pullSecret, compose.AppPullSecretName(name))}
 		}
 		spec.KeepPullSecret = true
+	}
+	return nil
+}
+
+// fitVersion keeps the deployment's version settings when the edit gives
+// none: its pinned tag, or its range and filter as they are (reported as the
+// custom policy). An edit that gives any of them gives the version settings
+// anew; one that follows a range must then say its upgradePolicy, so that a
+// new version alone never pins it.
+func (e *appEdit) fitVersion(spec *compose.AppDeploymentSpec) error {
+	name := e.release.GetName()
+	tag, _, _ := unstructured.NestedString(e.source.Object, "spec", "ref", "tag")
+	rng, _, _ := unstructured.NestedString(e.source.Object, "spec", "ref", "semver")
+	filter, _, _ := unstructured.NestedString(e.source.Object, "spec", "ref", "semverFilter")
+	given := spec.Version != "" || spec.Policy != "" || spec.Range != "" || spec.SemverFilter != "" || spec.IncludePrereleases
+	switch {
+	case !given && tag != "":
+		spec.Version, spec.Policy = tag, compose.UpgradeNone
+	case !given && rng != "":
+		spec.Policy, spec.Range, spec.SemverFilter = compose.UpgradeCustom, rng, filter
+	case !given:
+		return &ErrRefused{Reason: fmt.Sprintf("OCIRepository %s names neither a tag nor a semver range: give the version settings", name)}
+	case spec.Policy == "" && rng != "":
+		return &ErrRefused{Reason: fmt.Sprintf("%s follows the range %s: give the upgradePolicy with the new version settings (custom keeps a range as written), or none to pin the version", name, rng)}
+	}
+	return nil
+}
+
+// keptFields are the spec fields an edit replaces on purpose: the values,
+// and the version settings.
+var keptFields = map[string]bool{"spec.values": true, "spec.ref": true}
+
+// droppedFields are the paths of what the live object's spec sets and the
+// rendered one does not: an edit writes the rendered spec whole, so each of
+// them would be lost. Maps are compared key by key, anything else whole.
+func droppedFields(live, rendered map[string]any, path string, out *[]string) {
+	for k, v := range live {
+		p := path + "." + k
+		if keptFields[p] {
+			continue
+		}
+		r, ok := rendered[k]
+		if !ok {
+			*out = append(*out, p)
+			continue
+		}
+		lm, lok := v.(map[string]any)
+		rm, rok := r.(map[string]any)
+		if lok && rok {
+			droppedFields(lm, rm, p, out)
+		}
+	}
+}
+
+// keepsEverything refuses an edit that would drop what the live objects set
+// beyond what cluster-manager renders: a provider, verification,
+// post-renderers, dependencies, anything set by hand or by another template.
+func (e *appEdit) keepsEverything(objs []*unstructured.Unstructured) error {
+	for _, live := range []*unstructured.Unstructured{e.release, e.source} {
+		for _, o := range objs {
+			if o.GetKind() != live.GetKind() || o.GetName() != live.GetName() {
+				continue
+			}
+			ls, _, _ := unstructured.NestedMap(live.Object, "spec")
+			rs, _, _ := unstructured.NestedMap(o.Object, "spec")
+			var lost []string
+			droppedFields(ls, rs, "spec", &lost)
+			if len(lost) > 0 {
+				sort.Strings(lost)
+				return &ErrRefused{Reason: fmt.Sprintf("%s %s/%s sets %s, which cluster-manager does not render: an edit would drop it, so cluster-manager does not edit it", live.GetKind(), live.GetNamespace(), live.GetName(), strings.Join(lost, ", "))}
+			}
+		}
 	}
 	return nil
 }

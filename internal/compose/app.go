@@ -194,6 +194,12 @@ func (s AppDeploymentSpec) sourceRef() (map[string]any, error) {
 		ref["semverFilter"] = s.SemverFilter
 	}
 	if s.policy() == UpgradeNone {
+		if s.Range != "" {
+			return nil, errors.New("a version range is taken with the upgrade policy custom; with none the version is pinned")
+		}
+		if s.IncludePrereleases {
+			return nil, errors.New("including pre-releases applies to a range: choose an upgrade policy other than none, or pin a pre-release version")
+		}
 		ref["tag"] = s.Version
 		return ref, nil
 	}
@@ -203,6 +209,9 @@ func (s AppDeploymentSpec) sourceRef() (map[string]any, error) {
 		rng = strings.TrimSpace(s.Range)
 		if rng == "" {
 			return nil, errors.New("the custom upgrade policy needs a version range")
+		}
+		if s.IncludePrereleases {
+			return nil, errors.New("a custom range is taken as written: give it a pre-release floor (>=1.2.0-0) to admit pre-releases")
 		}
 	case UpgradePatch, UpgradeMinor, UpgradeMajor:
 		if s.Range != "" {

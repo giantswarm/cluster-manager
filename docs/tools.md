@@ -356,8 +356,7 @@ Writes an OCIRepository and a HelmRelease in the cluster's org namespace. The re
       "type": "boolean"
     },
     "upgradePolicy": {
-      "default": "none",
-      "description": "How the deployment follows new chart versions: none (the exact version), patch, minor, major, or custom (the range given)",
+      "description": "How it follows new versions: none (pinned, default), patch, minor, major, custom (range). An edit omitting all version settings keeps them",
       "enum": [
         "none",
         "patch",
@@ -368,7 +367,7 @@ Writes an OCIRepository and a HelmRelease in the cluster's org namespace. The re
       "type": "string"
     },
     "values": {
-      "description": "The chart's values, inline in the HelmRelease; YAML text is taken too",
+      "description": "The chart's values, inline in the HelmRelease; YAML text is taken too. Omitted on an edit: kept; {} clears them",
       "properties": {},
       "type": "object"
     },

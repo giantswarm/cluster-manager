@@ -247,10 +247,11 @@ func ValidateClusterValues(chart *registry.Chart, installation, cluster map[stri
 }
 
 // ValidateAppValues checks an app deployment's values against the chart's
-// own values.schema.json, the way Helm does at install: the chart's defaults,
-// under the inline values, under the secret values. A chart without a
-// schema checks nothing. A violation at a path the secret values set is
-// named by its path alone, never with the value.
+// own values.schema.json, merged as helm-controller merges them: the chart's
+// defaults, under the secret values (spec.valuesFrom), under the inline
+// values (spec.values). A chart without a schema checks nothing. A violation
+// at a path the secret values set is named by its path alone, never with
+// the value.
 func ValidateAppValues(chart *registry.Chart, values, secretValues map[string]any) error {
 	schema, err := ChartSchema(chart)
 	if err != nil {
@@ -259,7 +260,7 @@ func ValidateAppValues(chart *registry.Chart, values, secretValues map[string]an
 	if schema == nil {
 		return nil
 	}
-	return validateLayers(chart, schema, secretValues, values, secretValues)
+	return validateLayers(chart, schema, secretValues, secretValues, values)
 }
 
 // validateLayers validates the chart's defaults with the layers coalesced on
@@ -295,20 +296,27 @@ func validateLayers(chart *registry.Chart, values *ValuesSchema, secret map[stri
 	return nil
 }
 
-// inLayer reports whether the values layer sets the value at path. The root
-// is never in a layer: a violation there names keys, not values.
+// inLayer reports whether the values layer sets the value at path, or a
+// value the path leads into: a list, or a scalar the schema looks inside.
+// The root is never in a layer: a violation there names keys, not values.
 func inLayer(layer map[string]any, path []string) bool {
 	if len(path) == 0 {
 		return false
 	}
 	var cur any = layer
 	for _, k := range path {
-		m, ok := cur.(map[string]any)
-		if !ok {
-			return false
-		}
-		if cur, ok = m[k]; !ok {
-			return false
+		switch c := cur.(type) {
+		case map[string]any:
+			next, ok := c[k]
+			if !ok {
+				return false
+			}
+			cur = next
+		case []any:
+			// The layer sets the whole list: every item is its value.
+			return true
+		default:
+			return cur != nil
 		}
 	}
 	return true

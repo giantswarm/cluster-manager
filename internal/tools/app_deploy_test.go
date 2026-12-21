@@ -314,3 +314,76 @@ func TestDeployAppRefusesClusterManagersOwnReleases(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "GPU operator release")
 }
+
+// TestDeployAppEditKeepsWhatItIsNotGiven: an edit that omits the values or
+// the version settings keeps them; a new version alone never pins a
+// deployment that follows a range.
+func TestDeployAppEditKeepsWhatItIsNotGiven(t *testing.T) {
+	l, svc := appLab(t)
+	in := hello(false)
+	in.Policy, in.SemverFilter = string(compose.UpgradeMinor), `^1\.`
+	_, err := svc.DeployApp(context.Background(), in)
+	require.NoError(t, err)
+
+	// Nothing given: nothing changes.
+	edit := DeployAppInput{Cluster: "wc1", Chart: helloChart, Update: true, Mode: ModeApply, DryRun: true}
+	out, err := svc.DeployApp(context.Background(), edit)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"OCIRepository/" + helloRelease: "unchanged", "HelmRelease/" + helloRelease: "unchanged"}, appActions(out))
+	assert.Equal(t, "^1.0.0", out.App.Semver)
+	assert.Equal(t, `^1\.`, out.App.SemverFilter)
+
+	// A new version without the policy is refused, not pinned.
+	edit.Version = "1.1.0"
+	_, err = svc.DeployApp(context.Background(), edit)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "follows the range ^1.0.0: give the upgradePolicy")
+
+	// New values keep the version settings.
+	edit.Version, edit.Values = "", map[string]any{"replicas": int64(3)}
+	out, err = svc.DeployApp(context.Background(), edit)
+	require.NoError(t, err)
+	assert.Equal(t, "unchanged", appActions(out)["OCIRepository/"+helloRelease])
+
+	// {} clears the values.
+	edit.Values = map[string]any{}
+	out, err = svc.DeployApp(context.Background(), edit)
+	require.NoError(t, err)
+	assert.Equal(t, "would-update", appActions(out)["HelmRelease/"+helloRelease])
+	_ = l
+}
+
+// TestDeployAppRefusesAnEditThatDropsFields: a field of the live specs the
+// renderer does not produce refuses the edit, naming it, rather than being
+// dropped.
+func TestDeployAppRefusesAnEditThatDropsFields(t *testing.T) {
+	for _, tc := range []struct {
+		kind, path string
+		set        func(obj map[string]any)
+	}{
+		{"OCIRepository", "spec.provider", func(o map[string]any) { o["spec"].(map[string]any)["provider"] = "azure" }},
+		{"HelmRelease", "spec.postRenderers", func(o map[string]any) {
+			o["spec"].(map[string]any)["postRenderers"] = []any{map[string]any{"kustomize": map[string]any{}}}
+		}},
+		{"HelmRelease", "spec.install.disableWait", func(o map[string]any) {
+			_ = unstructured.SetNestedField(o, true, "spec", "install", "disableWait")
+		}},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			l, svc := appLab(t)
+			_, err := svc.DeployApp(context.Background(), hello(false))
+			require.NoError(t, err)
+			obj := getApp(t, l, tc.kind, helloRelease)
+			tc.set(obj.Object)
+			_, err = l.installation.Resource(appGVRs[tc.kind]).Namespace("org-acme").Update(context.Background(), obj, metav1.UpdateOptions{})
+			require.NoError(t, err)
+
+			edit := hello(true)
+			edit.Update = true
+			_, err = svc.DeployApp(context.Background(), edit)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.path)
+			assert.Contains(t, err.Error(), "an edit would drop it")
+		})
+	}
+}
