@@ -71,14 +71,14 @@ func DirCredentials(dir string) Credentials {
 			return Credential{}, false, nil
 		}
 		base := filepath.Join(dir, host)
-		user, err := os.ReadFile(filepath.Join(base, "username"))
+		user, err := os.ReadFile(filepath.Join(base, "username")) // #nosec G304 -- operator-provided directory; host checked to be one path element
 		if errors.Is(err, fs.ErrNotExist) {
 			return Credential{}, false, nil
 		}
 		if err != nil {
 			return Credential{}, false, err
 		}
-		pass, err := os.ReadFile(filepath.Join(base, "password"))
+		pass, err := os.ReadFile(filepath.Join(base, "password")) // #nosec G304 -- operator-provided directory; host checked to be one path element
 		if err != nil {
 			return Credential{}, false, fmt.Errorf("%s has a username and no readable password: %w", host, err)
 		}
