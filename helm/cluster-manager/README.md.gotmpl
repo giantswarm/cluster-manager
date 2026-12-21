@@ -12,6 +12,9 @@ under `/mcp` — cluster-manager's only surface. Its tools (`get_info`,
 `list_node_pools`, `create_node_pool`, `delete_node_pool`,
 `enable_model_serving`, `disable_model_serving`, `remove_model_cache`) read the
 installation's Cluster API objects, Flux HelmReleases and Giant Swarm Releases.
+The app chart tools (`list_chart_versions`, `get_chart_default_values`,
+`get_chart_values_schema`) read charts from the registries on
+`appCharts.registries` only.
 
 With `oauth.enabled` the server is an mcp-oauth resource server: muster
 forwards the session's IdP token (`muster.mcpServer.auth.forwardToken`), the

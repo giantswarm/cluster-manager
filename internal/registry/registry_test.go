@@ -229,3 +229,29 @@ func TestBearerParams(t *testing.T) {
 	assert.Equal(t, "", nextPage(Ref{Host: "h"}, ""))
 	assert.Equal(t, "https://h/v2/r/tags/list?last=x&n=1000", nextPage(Ref{Host: "h"}, `</v2/r/tags/list?last=x&n=1000>; rel="next"`))
 }
+
+// TestParseRefRefusesWhatIsNoRepository: a path that is not a repository
+// name never reaches a request URL or a token scope.
+func TestParseRefRefusesWhatIsNoRepository(t *testing.T) {
+	for _, bad := range []string{
+		"oci://gsoci.azurecr.io/charts%2F..%2F..%2Fv2%2F_catalog%3F",
+		"oci://gsoci.azurecr.io/charts/../../v2/_catalog",
+		"oci://gsoci.azurecr.io/charts/Hello",
+		"oci://gsoci.azurecr.io/charts/hello?x=1",
+		"oci://gsoci.azurecr.io/charts/hello#x",
+		"oci://user:pass@gsoci.azurecr.io/charts/hello",
+		"oci://gsoci.azurecr.io/charts/hello/",
+		"oci://gsoci.azurecr.io/charts//hello",
+		"oci://gsoci.azurecr.io/charts/-hello",
+	} {
+		_, err := ParseRef(bad)
+		assert.Error(t, err, bad)
+	}
+	for _, good := range []string{
+		"oci://gsoci.azurecr.io/charts/giantswarm/hello-world",
+		"oci://registry.example.com:5000/a/b_c/d__e/f.g",
+	} {
+		_, err := ParseRef(good)
+		assert.NoError(t, err, good)
+	}
+}

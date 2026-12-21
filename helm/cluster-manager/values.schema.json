@@ -14,7 +14,7 @@
             "properties": {
                 "registries": {
                     "type": "array",
-                    "description": "Registries the app chart tools read charts from and deploy charts from, matched by exact host (and port). A chart in any other registry is refused. `credentialsSecret` names a Secret in the release's namespace with the keys `username` and `password`, the read credential cluster-manager pulls that registry's charts with; empty reads it anonymously. This credential is cluster-manager's own: Flux pulls a deployed chart with the pull Secret the person enters for the deployment.",
+                    "description": "Registries the app chart tools read charts from and deploy charts from, matched by exact host (and port). A chart in any other registry is refused. `credentialsSecret` names a Secret in the release's namespace with the keys `username` and `password`, the read credential cluster-manager pulls that registry's charts with; empty reads it anonymously. This credential is cluster-manager's own: Flux pulls a deployed chart with the pull Secret the person enters for the deployment. Every signed-in caller can read the versions, default values and schemas of every chart on a listed registry through the chart tools, with this credential and whatever their own access: list a private registry only where that is acceptable.",
                     "items": {
                         "type": "object",
                         "required": [
@@ -352,7 +352,31 @@
                                                 "Block"
                                             ]
                                         },
+                                        "get_chart_default_values": {
+                                            "type": "string",
+                                            "enum": [
+                                                "Allow",
+                                                "Ask",
+                                                "Block"
+                                            ]
+                                        },
+                                        "get_chart_values_schema": {
+                                            "type": "string",
+                                            "enum": [
+                                                "Allow",
+                                                "Ask",
+                                                "Block"
+                                            ]
+                                        },
                                         "get_info": {
+                                            "type": "string",
+                                            "enum": [
+                                                "Allow",
+                                                "Ask",
+                                                "Block"
+                                            ]
+                                        },
+                                        "list_chart_versions": {
                                             "type": "string",
                                             "enum": [
                                                 "Allow",

@@ -15,7 +15,8 @@ Through muster the tools appear as `x_cluster-manager_<tool>`. [docs/tools.md](d
 The [model cache](docs/model-cache.md) page explains what a cluster's model cache costs and how
 the tools report and change it. [Write tools](docs/write-tools.md) covers `dryRun`, the `apply` and
 `commit` modes, the time budget of an apply and the order of a teardown. [Chart registries](docs/registries.md)
-covers the registries cluster-manager reads charts from and their credentials.
+covers the registries cluster-manager reads charts from, their credentials, and the tools that read
+an app chart's versions, default values and values schema.
 
 ### A workload cluster's prerequisites
 
