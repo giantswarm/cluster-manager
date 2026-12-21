@@ -352,7 +352,7 @@ Only where list_app_deployments says it is editable. Every object must be the de
     },
     "dryRun": {
       "default": false,
-      "description": "List what would be deleted; nothing is deleted",
+      "description": "List what would be deleted, each delete checked as you by the API server (mode apply) or the removal pull request (commit); nothing is deleted",
       "type": "boolean"
     },
     "mode": {

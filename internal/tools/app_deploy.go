@@ -229,7 +229,7 @@ func (s *Service) DeployApp(ctx context.Context, in DeployAppInput) (*WriteResul
 	// The installation's own verdict on the objects, as the caller, before
 	// anything is written: admission (Kyverno's flux-multi-tenancy among
 	// it), the CRDs' schemas, the caller's RBAC.
-	if err := dryRunApp(ctx, k, objs); err != nil {
+	if err := dryRunApp(ctx, k, manifest.Change{Apply: objs}); err != nil {
 		return nil, err
 	}
 	budget := s.budget(ctx, start, 0)
@@ -498,9 +498,9 @@ func (s *Service) resolveAppVersion(ctx context.Context, ref registry.Ref, info 
 }
 
 // dryRunApp asks the installation, as the caller, whether it accepts the
-// objects: a server-side dry run of each.
-func dryRunApp(ctx context.Context, k Clients, objs []*unstructured.Unstructured) error {
-	err := dryrun.NewChecker(k.Dynamic, k.Discovery, compose.ManagedBy).Check(ctx, manifest.Change{Apply: objs})
+// change: a server-side dry run of each apply and, with Prune, each delete.
+func dryRunApp(ctx context.Context, k Clients, change manifest.Change) error {
+	err := dryrun.NewChecker(k.Dynamic, k.Discovery, compose.ManagedBy).Check(ctx, change)
 	if errors.Is(err, dryrun.ErrRefused) {
 		return &ErrRefused{Reason: err.Error()}
 	}

@@ -120,6 +120,7 @@ func TestCheckDeployAppCommitOpensNothing(t *testing.T) {
 	assert.Empty(t, fake.PullRequests(), "a check opens none")
 	_, err = fake.Head(context.Background(), fleet, out.Commit.Branch)
 	assert.Error(t, err, "a check creates no branch")
+	assert.Equal(t, "call deploy_app with the same input to open the pull request as jane in "+out.Commit.Repository, out.NextStep, "a check takes no dryRun to drop")
 	for _, f := range out.Commit.Files {
 		if f.Path == helloValuesFile || f.Path == helloPullFile {
 			assert.Empty(t, f.Content, "a secret file's content is never shown")
@@ -164,6 +165,7 @@ func TestCheckDeleteAppNeverDeletes(t *testing.T) {
 		assert.Empty(t, fake.PullRequests(), "a check opens none")
 		_, err = fake.Head(context.Background(), fleet, out.Commit.Branch)
 		assert.Error(t, err, "a check creates no branch")
+		assert.Equal(t, "call delete_app_deployment with the same input to open the pull request as jane in "+out.Commit.Repository, out.NextStep, "a check takes no dryRun to drop")
 		noSecrets(t, out)
 		assert.Empty(t, realWrites())
 		getApp(t, l, "HelmRelease", helloRelease)
@@ -219,6 +221,23 @@ func TestCheckToolsRefuseInTheDryRunsWords(t *testing.T) {
 			assert.Equal(t, dryErr.Error(), checkErr.Error())
 		})
 	}
+
+	t.Run("delete: caller may not delete the release", func(t *testing.T) {
+		l, svc := appLab(t)
+		_, err := svc.DeployApp(context.Background(), hello(false))
+		require.NoError(t, err)
+		forbidAsCaller(t, l.installation, "delete", HelmReleaseGVR)
+		in := DeleteAppInput{Cluster: "wc1", Name: helloRelease, Mode: ModeApply}
+		_, checkErr := svc.CheckDeleteApp(context.Background(), in)
+		in.DryRun = true
+		_, dryErr := svc.DeleteApp(context.Background(), in)
+		var refused *ErrRefused
+		require.ErrorAs(t, checkErr, &refused)
+		assert.Contains(t, checkErr.Error(), "prune HelmRelease")
+		require.Error(t, dryErr)
+		assert.Equal(t, dryErr.Error(), checkErr.Error())
+		getApp(t, l, "HelmRelease", helloRelease)
+	})
 
 	t.Run("delete: landed in mode apply", func(t *testing.T) {
 		_, _, svc := appCommitLab(t, nil)

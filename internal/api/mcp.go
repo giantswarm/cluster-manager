@@ -346,7 +346,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 		namespaceArg(),
 		mcp.WithString(argName, mcp.Required(), mcp.Description("Release name, as list_app_deployments names it")),
 		modeArg("apply: remove the objects as you, refused for a release Flux applies from git; commit: open the removal pull request as you"),
-		dryRunArg("List what would be deleted; nothing is deleted"),
+		dryRunArg("List what would be deleted, each delete checked as you by the API server (mode apply) or the removal pull request (commit); nothing is deleted"),
 		mcp.WithDestructiveHintAnnotation(true),
 		mcp.WithIdempotentHintAnnotation(true),
 		mcp.WithOpenWorldHintAnnotation(true),
