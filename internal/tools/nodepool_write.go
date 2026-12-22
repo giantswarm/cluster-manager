@@ -2,12 +2,13 @@ package tools
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"reflect"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -1875,14 +1876,18 @@ var serverDefaults = map[string]map[string]any{
 	},
 }
 
-// changedPaths lists the spec, label and ownerReference paths of want that
+// changedPaths lists the spec, data, label and ownerReference paths of want that
 // differ from have — the drift a re-run would correct. A leaf the API server
 // defaulted on have and want leaves unset is no difference (serverDefaults).
 func changedPaths(have, want *unstructured.Unstructured) []string {
 	var paths []string
-	diff(have.Object["spec"], want.Object["spec"], "spec", &paths)
-	diff(have.Object["stringData"], want.Object["stringData"], "stringData", &paths)
-	diff(have.Object["data"], want.Object["data"], "data", &paths)
+	diff(have.Object["spec"], want.Object["spec"], "spec", equalLeaf, &paths)
+	if want.GroupVersionKind() == compose.SecretGVR.GroupVersion().WithKind("Secret") {
+		// Base64 values can look like numbers but must compare as opaque strings.
+		diff(storedSecretData(have), storedSecretData(want), "data", reflect.DeepEqual, &paths)
+	} else {
+		diff(have.Object["data"], want.Object["data"], "data", equalLeaf, &paths)
+	}
 	// Only the labels cluster-manager composes: one another writer added is
 	// not drift, and the update keeps it (keepForeign).
 	haveLabels := have.GetLabels()
@@ -1901,8 +1906,27 @@ func changedPaths(have, want *unstructured.Unstructured) []string {
 			out = append(out, p)
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
+}
+
+// storedSecretData represents the data as the API server stores it, with stringData
+// entries encoded as base64 and taking precedence over data.
+func storedSecretData(secret *unstructured.Unstructured) any {
+	stringData, _ := secret.Object["stringData"].(map[string]any)
+	if len(stringData) == 0 {
+		return secret.Object["data"]
+	}
+	data, _ := secret.Object["data"].(map[string]any)
+	merged := make(map[string]any, len(data)+len(stringData))
+	maps.Copy(merged, data)
+	for key, value := range stringData {
+		if text, ok := value.(string); ok {
+			value = base64.StdEncoding.EncodeToString([]byte(text))
+		}
+		merged[key] = value
+	}
+	return merged
 }
 
 // serverDefaulted reports whether path is a leaf want leaves unset that the
@@ -1921,9 +1945,8 @@ func serverDefaulted(defaults map[string]any, path string, have, want *unstructu
 }
 
 // diff walks maps side by side and records every leaf path whose values
-// differ (numbers compared by value, whatever their Go type); a subtree one
-// side lacks is walked as empty, so the paths name the leaves.
-func diff(have, want any, path string, out *[]string) {
+// differ. A subtree one side lacks is walked as empty, so the paths name the leaves.
+func diff(have, want any, path string, equal func(any, any) bool, out *[]string) {
 	hm, hok := have.(map[string]any)
 	wm, wok := want.(map[string]any)
 	if hok && want == nil {
@@ -1941,11 +1964,11 @@ func diff(have, want any, path string, out *[]string) {
 			keys[k] = true
 		}
 		for k := range keys {
-			diff(hm[k], wm[k], path+"."+k, out)
+			diff(hm[k], wm[k], path+"."+k, equal, out)
 		}
 		return
 	}
-	if !equalLeaf(have, want) {
+	if !equal(have, want) {
 		*out = append(*out, path)
 	}
 }
