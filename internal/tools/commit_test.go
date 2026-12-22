@@ -364,8 +364,8 @@ func untouchedGitHub(t *testing.T) Option {
 // the person may not be able to read. So create_node_pool and create_cluster
 // in mode commit refuse to write there, on the dry run with the commit's
 // answer, before GitHub is reached (the person's grant too) and before
-// anything is written. A value that is no list is refused too
-// (giantswarm/connector-manager#22, item 3).
+// anything is written. A value that is no list fails the write there too, as
+// the Kustomization does not decode (giantswarm/connector-manager#22, item 3).
 func TestCommitRefusesAWriteUnderAKustomizationThatSubstitutesFromConfigMapsOrSecrets(t *testing.T) {
 	for _, tc := range []struct {
 		tool string
@@ -402,6 +402,12 @@ func TestCommitRefusesAWriteUnderAKustomizationThatSubstitutesFromConfigMapsOrSe
 				actions := watchActions(t, l)
 
 				dry, real := call(svc, true), call(svc, false)
+				if shape == "no list" {
+					require.ErrorContains(t, real, "decode Kustomization default/"+ks)
+					require.ErrorContains(t, dry, "decode Kustomization default/"+ks)
+					assert.Empty(t, writes(actions()))
+					return
+				}
 				assertRefused(t, real, tc.want)
 				assertRefused(t, dry, tc.want)
 				assert.Equal(t, real.Error(), dry.Error(), "the dry run answers as the commit")
