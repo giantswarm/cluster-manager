@@ -13,6 +13,9 @@ import (
 	"github.com/giantswarm/cluster-manager/internal/compose"
 )
 
+// poolSecrets is what a pool's secret file holds.
+const poolSecrets = "the pool's registry credentials"
+
 // poolCommit is a node-pool write in commit mode: the releases go into the
 // repository that owns the cluster as one pull request opened as the caller;
 // the kserve backend registration — model-manager's runtime state on the
@@ -72,7 +75,7 @@ func (s *Service) commitCreate(ctx context.Context, dyn dynamic.Interface, c *un
 	if stale := pc.fileOf("Secret", secret); files[stale] == nil {
 		remove = append(remove, stale)
 	}
-	plan, err := planCommit(ctx, pc.remote, pc.loc, files, remove)
+	plan, err := planCommit(ctx, pc.remote, pc.loc, files, remove, poolSecrets)
 	if err != nil {
 		return err
 	}
@@ -140,7 +143,7 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 		}
 		pruned = append(pruned, t)
 	}
-	plan, err := planCommit(ctx, pc.remote, pc.loc, nil, dedupe(remove))
+	plan, err := planCommit(ctx, pc.remote, pc.loc, nil, dedupe(remove), poolSecrets)
 	if err != nil {
 		return err
 	}
@@ -259,9 +262,15 @@ func commitNextStep(plan *commitPlan, res *CommitResult, dryRun bool, what, logi
 	case !plan.Changed():
 		return fmt.Sprintf("%s already carries %s: nothing to commit", res.Repository, what)
 	case dryRun:
-		return fmt.Sprintf("re-run without dryRun to open the pull request as %s in %s", login, res.Repository)
+		return dryRunNextStep(login, res)
 	}
 	return fmt.Sprintf("review and merge %s; %s", res.PullRequest, landed)
+}
+
+// dryRunNextStep is a commit-mode dry run's next step: the call again,
+// without dryRun.
+func dryRunNextStep(login string, res *CommitResult) string {
+	return fmt.Sprintf("re-run without dryRun to open the pull request as %s in %s", login, res.Repository)
 }
 
 func dedupe(list []string) []string {

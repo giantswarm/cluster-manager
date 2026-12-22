@@ -22,6 +22,7 @@ import (
 
 	"github.com/giantswarm/cluster-manager/internal/compose"
 	"github.com/giantswarm/cluster-manager/internal/detect"
+	"github.com/giantswarm/cluster-manager/internal/registry"
 )
 
 // ClusterAPIGroup is the API group the clusters and their MachinePools live
@@ -147,6 +148,9 @@ type Service struct {
 	// serving presets a slice would publish before it exists (nil: the
 	// presets are judged from the cluster's ConfigMaps alone).
 	charts compose.ChartReader
+	// registries are the registry hosts the app chart tools read and deploy
+	// from; empty allows none.
+	registries registry.AllowList
 	// zones answers the SOA lookups of a DNS-01 issuer's zone discovery
 	// (judgeIssuance).
 	zones detect.SOAQuerier
@@ -167,6 +171,12 @@ type Option func(*Service)
 // (compose.ReadShippedPresets).
 func WithChartReader(r compose.ChartReader) Option {
 	return func(s *Service) { s.charts = r }
+}
+
+// WithRegistries is the allow list of registries the app chart tools read
+// and deploy from.
+func WithRegistries(allowed registry.AllowList) Option {
+	return func(s *Service) { s.registries = allowed }
 }
 
 // WithSOAQuerier is the resolver the DNS-01 zone discovery of the models

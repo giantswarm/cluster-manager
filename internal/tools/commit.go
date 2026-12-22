@@ -362,11 +362,14 @@ func readBase(ctx context.Context, remote GitHubRemote, loc commitLocation, p st
 // (layout.Build): written files, removed files that exist, a secret file
 // encrypted for the repository's .sops.yaml or left as it is when it exists,
 // and the kustomization entries of the directory and its parent.
-func planCommit(ctx context.Context, remote GitHubRemote, loc commitLocation, write map[string][]byte, remove []string) (*commitPlan, error) {
-	plan, err := layout.Build(ctx, remote, loc.directory(), write, remove)
+// secrets names what the secret files hold, for the refusal of a
+// repository that cannot take them encrypted; opts are layout's (an edit
+// that replaces a secret file names it with layout.ReplaceSecrets).
+func planCommit(ctx context.Context, remote GitHubRemote, loc commitLocation, write map[string][]byte, remove []string, secrets string, opts ...layout.Option) (*commitPlan, error) {
+	plan, err := layout.Build(ctx, remote, loc.directory(), write, remove, opts...)
 	var secret *layout.SecretError
 	if errors.As(err, &secret) {
-		return nil, &ErrRefused{Reason: fmt.Sprintf("%s holds the pool's registry credentials, and %s: cluster-manager commits a secret only encrypted for the repository's age recipients — use mode apply, or give the path an age creation rule", strings.Join(secret.Paths, ", "), secret.Reason)}
+		return nil, &ErrRefused{Reason: fmt.Sprintf("%s holds %s, and %s: cluster-manager commits a secret only encrypted for the repository's age recipients — use mode apply, or give the path an age creation rule", strings.Join(secret.Paths, ", "), secrets, secret.Reason)}
 	}
 	if err != nil {
 		return nil, commitError(err)

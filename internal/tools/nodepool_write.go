@@ -291,6 +291,9 @@ type WriteResult struct {
 	Commit   *CommitResult `json:"commit,omitempty"`
 	Partial  bool          `json:"partial,omitempty"`
 	NextStep string        `json:"nextStep,omitempty"`
+	// App is the app deployment deploy_app wrote: its chart, the version
+	// Flux installs, and what happened to its Secrets.
+	App *AppDeploymentInfo `json:"app,omitempty"`
 }
 
 // BackendRegistration is the backend document create_node_pool writes.
@@ -1256,7 +1259,7 @@ func (s *Service) checkMode(mode string, commits bool) error {
 	case mode == ModeApply:
 		return nil
 	case mode == ModeCommit && !commits:
-		return &ErrRefused{Reason: "mode commit covers create_cluster, delete_cluster, create_node_pool and delete_node_pool; this tool lands its objects in mode apply only"}
+		return &ErrRefused{Reason: "mode commit covers create_cluster, delete_cluster, create_node_pool, delete_node_pool, deploy_app and delete_app_deployment; this tool lands its objects in mode apply only"}
 	case mode == ModeCommit && !s.CommitAvailable():
 		return &ErrRefused{Reason: "mode commit (a pull request opened as you) is not offered by this server: it cannot reach your GitHub authorization (chart value github.enabled) — use mode apply"}
 	case mode == ModeCommit:
@@ -1626,12 +1629,21 @@ const writeReserve = time.Second
 // step. Dry-run touches nothing and reports what would happen. The answer's
 // objects keep the composed order.
 func applyAll(ctx context.Context, dyn dynamic.Interface, objs []*unstructured.Unstructured, dryRun bool, out *WriteResult, budget time.Time) error {
+	return applyAllWith(ctx, dyn, objs, dryRun, out, budget, planApply)
+}
+
+// planner decides what apply does with one composed object (planApply, or
+// an app deployment's planner).
+type planner func(ctx context.Context, dyn dynamic.Interface, obj *unstructured.Unstructured) (applyPlan, error)
+
+// applyAllWith is applyAll with the planner that decides each object.
+func applyAllWith(ctx context.Context, dyn dynamic.Interface, objs []*unstructured.Unstructured, dryRun bool, out *WriteResult, budget time.Time, plan planner) error {
 	defer timed(ctx, "apply", "objects", len(objs), "dryRun", dryRun)()
 	plans := make([]applyPlan, len(objs))
 	g, gctx := errgroup.WithContext(ctx)
 	for i, obj := range objs {
 		g.Go(func() (err error) {
-			plans[i], err = planApply(gctx, dyn, obj)
+			plans[i], err = plan(gctx, dyn, obj)
 			return err
 		})
 	}
@@ -1688,11 +1700,10 @@ type applyPlan struct {
 // unchanged when cluster-manager created it, refused when someone else owns
 // it.
 func planApply(ctx context.Context, dyn dynamic.Interface, obj *unstructured.Unstructured) (applyPlan, error) {
-	gvr, err := refGVR(obj.GetAPIVersion(), obj.GetKind())
+	p, err := newApplyPlan(dyn, obj)
 	if err != nil {
-		return applyPlan{}, err
+		return p, err
 	}
-	p := applyPlan{obj: obj, res: dyn.Resource(gvr).Namespace(obj.GetNamespace()), act: ObjectAction{APIVersion: obj.GetAPIVersion(), Kind: obj.GetKind(), Name: obj.GetName(), Namespace: obj.GetNamespace()}}
 	existing, err := p.res.Get(ctx, obj.GetName(), metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):
@@ -1702,19 +1713,36 @@ func planApply(ctx context.Context, dyn dynamic.Interface, obj *unstructured.Uns
 	case !compose.OwnedBy(existing):
 		return p, &ErrRefused{Reason: fmt.Sprintf("%s %s/%s exists and %s: apply mode lands new objects only and never patches an object someone else owns — %s", obj.GetKind(), obj.GetNamespace(), obj.GetName(), ownerDescription(existing), removalHint(existing))}
 	default:
-		if ks, err := inGit(ctx, dyn, existing); err != nil {
-			return p, err
-		} else if ks != "" {
-			return p, &ErrRefused{Reason: fmt.Sprintf("%s %s/%s is in git: Flux Kustomization %s applies it, so apply mode never changes it live — use mode commit", obj.GetKind(), obj.GetNamespace(), obj.GetName(), ks)}
-		}
-		p.existing = existing
-		p.act.Changes = changedPaths(existing, obj)
-		p.act.Action = actionUpdate
-		if len(p.act.Changes) == 0 {
-			p.act.Action = actionUnchanged
-		}
+		return p, p.against(ctx, dyn, existing)
 	}
 	return p, nil
+}
+
+// newApplyPlan is the plan of obj before its live counterpart is read.
+func newApplyPlan(dyn dynamic.Interface, obj *unstructured.Unstructured) (applyPlan, error) {
+	gvr, err := refGVR(obj.GetAPIVersion(), obj.GetKind())
+	if err != nil {
+		return applyPlan{}, err
+	}
+	return applyPlan{obj: obj, res: dyn.Resource(gvr).Namespace(obj.GetNamespace()), act: ObjectAction{APIVersion: obj.GetAPIVersion(), Kind: obj.GetKind(), Name: obj.GetName(), Namespace: obj.GetNamespace()}}, nil
+}
+
+// against plans the update of an existing object apply may change: refused
+// when Flux applies it from git, else update or unchanged by the drift.
+func (p *applyPlan) against(ctx context.Context, dyn dynamic.Interface, existing *unstructured.Unstructured) error {
+	obj := p.obj
+	if ks, err := inGit(ctx, dyn, existing); err != nil {
+		return err
+	} else if ks != "" {
+		return &ErrRefused{Reason: fmt.Sprintf("%s %s/%s is in git: Flux Kustomization %s applies it, so apply mode never changes it live — use mode commit", obj.GetKind(), obj.GetNamespace(), obj.GetName(), ks)}
+	}
+	p.existing = existing
+	p.act.Changes = changedPaths(existing, obj)
+	p.act.Action = actionUpdate
+	if len(p.act.Changes) == 0 {
+		p.act.Action = actionUnchanged
+	}
+	return nil
 }
 
 // write lands the planned create or update, timed in the log at debug.
@@ -1778,7 +1806,7 @@ func deleteIfOwned(ctx context.Context, dyn dynamic.Interface, gvr schema.GroupV
 	}
 	act := &ObjectAction{APIVersion: obj.GetAPIVersion(), Kind: obj.GetKind(), Name: name, Namespace: ns, Action: "delete"}
 	if dryRun {
-		act.Action = "would-delete"
+		act.Action = actionWouldDelete
 		return act, nil
 	}
 	if err := res.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
@@ -1792,7 +1820,7 @@ func deleteIfOwned(ctx context.Context, dyn dynamic.Interface, gvr schema.GroupV
 func deletePlanned(ctx context.Context, plans []deletePlan, dryRun bool, out *WriteResult) error {
 	for _, p := range plans {
 		act := p.act
-		act.Action = "would-delete"
+		act.Action = actionWouldDelete
 		if !dryRun {
 			if err := p.res.Delete(ctx, act.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 				return fmt.Errorf("delete %s %s/%s: %w", act.Kind, act.Namespace, act.Name, err)
@@ -1985,7 +2013,7 @@ func parseVersion(v string) ([3]int, error) {
 // redacted is the manifest as the tool returns it: a Secret's values, in
 // data and stringData, replaced by the keys they carry.
 func redacted(obj *unstructured.Unstructured) map[string]any {
-	if obj.GetKind() != "Secret" {
+	if obj.GetKind() != kindSecret {
 		return obj.Object
 	}
 	cp := obj.DeepCopy()

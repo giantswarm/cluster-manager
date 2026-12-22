@@ -56,6 +56,10 @@ spec:
             - --slice-chart-version={{ . }}
             {{- end }}
             - --tenant-service-account={{ .Values.flux.tenantServiceAccount }}
+            - --registries={{ include "cluster-manager.registryHosts" . }}
+            {{- if include "cluster-manager.registryCredentials" . }}
+            - --registry-credentials-dir=/etc/cluster-manager/registries
+            {{- end }}
             - --models-certificate-issuer={{ .Values.serving.certificateIssuer }}
             - --gpu-operator-dcgm-exporter={{ .Values.gpuOperator.dcgmExporter }}
             - --mcp-enabled={{ .Values.mcp.enabled }}
@@ -232,6 +236,13 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- range $i, $r := .Values.appCharts.registries }}
+            {{- if $r.credentialsSecret }}
+            - name: registry-credentials-{{ $i }}
+              mountPath: /etc/cluster-manager/registries/{{ lower $r.host }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
             {{- range $oauth.mounts }}
             - name: {{ .volume }}
               mountPath: {{ .dir }}
@@ -265,6 +276,18 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- range $i, $r := .Values.appCharts.registries }}
+        {{- if $r.credentialsSecret }}
+        - name: registry-credentials-{{ $i }}
+          secret:
+            secretName: {{ $r.credentialsSecret }}
+            items:
+              - key: username
+                path: username
+              - key: password
+                path: password
+        {{- end }}
+        {{- end }}
         {{- range $oauth.mounts }}
         - name: {{ .volume }}
           {{- if .secret }}

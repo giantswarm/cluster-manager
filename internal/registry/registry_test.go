@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -65,11 +63,6 @@ func (f *fakeRegistry) add(repo, version string, archive []byte) {
 		f.repos[repo] = map[string][]byte{}
 	}
 	f.repos[repo][version] = archive
-}
-
-func digestOf(b []byte) string {
-	sum := sha256.Sum256(b)
-	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func (f *fakeRegistry) handle(w http.ResponseWriter, r *http.Request) {
@@ -153,7 +146,8 @@ func (f *fakeRegistry) handle(w http.ResponseWriter, r *http.Request) {
 // challenge, the token endpoint is asked once for the repository's pull
 // scope, the paginated tag list is read whole, the chart's layer is followed
 // through the redirect and unpacked below its root directory; a second read
-// of the same version is served from the cache.
+// of the same version reads the manifest again and the archive from the
+// cache.
 func TestClientPullsThroughTheChallenge(t *testing.T) {
 	reg := newFakeRegistry(t)
 	reg.add("charts/acme/meta", "1.2.3", Archive(t, "meta", map[string]string{"Chart.yaml": "name: meta\n", "values.yaml": "a: 1\n", "files/x/one.yaml": "one", "files/x/two.yaml": "two", "files/y.txt": "y"}))
@@ -180,7 +174,7 @@ func TestClientPullsThroughTheChallenge(t *testing.T) {
 	again, err := c.Chart(ctx, ref, "1.2.3")
 	require.NoError(t, err)
 	assert.Same(t, chart, again)
-	assert.Equal(t, before, reg.requests.Load(), "a version is immutable: read once")
+	assert.Equal(t, before+1, reg.requests.Load(), "the manifest is read again, the archive of its digest comes from the cache")
 
 	_, err = c.Chart(ctx, ref, "9.9.9")
 	require.Error(t, err)
@@ -234,4 +228,30 @@ func TestBearerParams(t *testing.T) {
 	assert.Equal(t, "gsoci.azurecr.io", p["service"])
 	assert.Equal(t, "", nextPage(Ref{Host: "h"}, ""))
 	assert.Equal(t, "https://h/v2/r/tags/list?last=x&n=1000", nextPage(Ref{Host: "h"}, `</v2/r/tags/list?last=x&n=1000>; rel="next"`))
+}
+
+// TestParseRefRefusesWhatIsNoRepository: a path that is not a repository
+// name never reaches a request URL or a token scope.
+func TestParseRefRefusesWhatIsNoRepository(t *testing.T) {
+	for _, bad := range []string{
+		"oci://gsoci.azurecr.io/charts%2F..%2F..%2Fv2%2F_catalog%3F",
+		"oci://gsoci.azurecr.io/charts/../../v2/_catalog",
+		"oci://gsoci.azurecr.io/charts/Hello",
+		"oci://gsoci.azurecr.io/charts/hello?x=1",
+		"oci://gsoci.azurecr.io/charts/hello#x",
+		"oci://user:pass@gsoci.azurecr.io/charts/hello",
+		"oci://gsoci.azurecr.io/charts/hello/",
+		"oci://gsoci.azurecr.io/charts//hello",
+		"oci://gsoci.azurecr.io/charts/-hello",
+	} {
+		_, err := ParseRef(bad)
+		assert.Error(t, err, bad)
+	}
+	for _, good := range []string{
+		"oci://gsoci.azurecr.io/charts/giantswarm/hello-world",
+		"oci://registry.example.com:5000/a/b_c/d__e/f.g",
+	} {
+		_, err := ParseRef(good)
+		assert.NoError(t, err, good)
+	}
 }
