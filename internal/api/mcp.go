@@ -218,7 +218,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 
 	s.AddTool(mcp.NewTool(ToolDeleteNodePool,
 		tooldescmcpgo.Describe("Delete a GPU node pool create_node_pool created, idle nodes first; with the cluster's last pool, its model serving too.",
-			"Refused while a node of the pool is busy unless force, naming each busy node and the models to unload first with model-manager's unload_model, and while a served model waits for a node of this pool. "+
+			"Refused unless force while a node of the pool is busy, a served model waits for one, or the pool is the last and any model is served: unload the models it names first with model-manager's unload_model. "+
 				"Does not wait for the instances to terminate: list_node_pools shows them. With a pool that is not the last, the backend registration is re-written for the pools left. "+
 				"A re-run once the pool is gone names what it left; forced, removes its NodeClaims."),
 		clusterArg(),

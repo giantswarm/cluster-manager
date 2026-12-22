@@ -217,7 +217,7 @@ func (s *Service) DisableModelServing(ctx context.Context, in ModelServingInput)
 	}
 	t := s.target(ctx, dyn, c)
 	if !in.Force {
-		if err := servedModelsGuard(ctx, t); err != nil {
+		if _, err := servedModelsGuard(ctx, t); err != nil {
 			return nil, err
 		}
 	}
@@ -719,19 +719,23 @@ func poolValues(hr *unstructured.Unstructured) (string, []string) {
 }
 
 // servedModelsGuard refuses while models are served on the target, naming
-// them; plainly when the target cannot be read as the caller.
-func servedModelsGuard(ctx context.Context, t target) error {
+// them in the refusal and in names; plainly when the target cannot be read
+// as the caller.
+func servedModelsGuard(ctx context.Context, t target) (names []string, err error) {
 	if t.Reader == nil {
-		return &ErrRefused{Reason: fmt.Sprintf("cannot tell whether models are served on %s (%s): make the cluster readable as you and re-run, or pass force to remove the serving slice regardless", t.Cluster, t.Reason)}
+		return nil, &ErrRefused{Reason: fmt.Sprintf("cannot tell whether models are served on %s (%s): make the cluster readable as you and re-run, or pass force to remove the serving slice regardless", t.Cluster, t.Reason)}
 	}
 	models, err := detect.ServedModels(ctx, t.Reader)
 	if err != nil {
-		return &ErrRefused{Reason: fmt.Sprintf("cannot tell whether models are served on %s (%v): re-run once you may list its inference services, or pass force to remove the serving slice regardless", t.Cluster, err)}
+		return nil, &ErrRefused{Reason: fmt.Sprintf("cannot tell whether models are served on %s (%v): re-run once you may list its inference services, or pass force to remove the serving slice regardless", t.Cluster, err)}
 	}
 	if len(models) > 0 {
-		return &ErrRefused{Reason: fmt.Sprintf("%d model(s) are served on %s (%s): unload them first (model-manager's unload_model, or the cluster's Serving group), or pass force to remove the serving slice with them", len(models), t.Cluster, joinModels(models))}
+		for _, m := range models {
+			names = append(names, m.String())
+		}
+		return names, &ErrRefused{Reason: fmt.Sprintf("%d model(s) are served on %s (%s): unload them first (model-manager's unload_model, or the cluster's Serving group), or pass force to remove the serving slice with them", len(models), t.Cluster, joinModels(models))}
 	}
-	return nil
+	return nil, nil
 }
 
 // joinModels names served models for a message: the object and its model.

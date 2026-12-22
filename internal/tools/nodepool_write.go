@@ -967,6 +967,11 @@ func (s *Service) DeleteNodePool(ctx context.Context, in DeleteNodePoolInput) (*
 	if err != nil {
 		return nil, err
 	}
+	if slice != nil && !in.Force {
+		if err := lastPoolGuard(ctx, t, release, idle); err != nil {
+			return nil, err
+		}
+	}
 	// Without helm-controller's finalizer the delete removes the HelmRelease
 	// at once and nothing uninstalls the chart: the MachinePool, the Karpenter
 	// NodePool and the release record stay, and the NodePool can still launch
@@ -1328,6 +1333,22 @@ func (s *Service) nodesGuard(ctx context.Context, dyn dynamic.Interface, c *unst
 		Reason:  reason,
 		Refused: &Refused{Nodes: nodeNames(busy), Idle: nodeNames(idle), Models: models, Hint: refusedHint, ReadFrom: readFromCluster},
 	}
+}
+
+// lastPoolGuard refuses to delete the pool the serving slice goes with while
+// any model is served on the cluster, on whatever node its predictor runs:
+// without the slice's controller and backend it stops being served.
+func lastPoolGuard(ctx context.Context, t target, pool string, idle []*poolNode) error {
+	models, err := servedModelsGuard(ctx, t)
+	var refused *ErrRefused
+	if !errors.As(err, &refused) {
+		return err
+	}
+	refused.Reason = fmt.Sprintf("node pool %s is the last one on %s and model serving goes with it: %s", pool, t.Cluster, refused.Reason)
+	if len(models) > 0 {
+		refused.Refused = &Refused{Nodes: []string{}, Idle: nodeNames(idle), Models: models, Hint: refusedHint, ReadFrom: readFromCluster}
+	}
+	return refused
 }
 
 // machinePoolGuard is the nodes guard when the cluster's nodes cannot be

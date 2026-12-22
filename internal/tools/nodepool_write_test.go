@@ -1305,6 +1305,62 @@ func TestDeleteNodePoolRefusesWhileAPredictorWaitsForANode(t *testing.T) {
 	assert.Equal(t, []string{"would-delete NodeClaim /wc1-gpu-a10g-k7m2p", "would-delete NodeClaim /wc1-gpu-a10g-q9x4z", "would-delete OCIRepository org-acme/wc1-gpu-a10g", "would-delete HelmRelease org-acme/wc1-gpu-a10g"}, objectNames(forced), "force judges no model; the pool's NodeClaims go first")
 }
 
+// TestDeleteLastPoolRefusesWhileAModelIsServedElsewhere
+// (giantswarm/cluster-manager#450): the predictor runs on a node outside the
+// pool, so the pool is idle and no model waits, but the serving slice goes
+// with the cluster's last pool and takes the model down. Refused in both
+// modes and in a dry run; force removes it, and with a second pool the slice
+// stays and nothing holds the delete.
+func TestDeleteLastPoolRefusesWhileAModelIsServedElsewhere(t *testing.T) {
+	ctx := context.Background()
+	const model = "LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct)"
+	l, fake := commitLab(t, map[string][]byte{commitDir + "/wc1-gpu-a10g.yaml": []byte("kind: HelmRelease\n")})
+	servingLabOf(t, l.target(t, wc1APIServer, "wc1-waiting.yaml").finalizing(t, wc1APIServer))
+	svc := l.service(Config{Installation: "gazelle"}, withFake(fake))
+	pods := l.targets[wc1APIServer].Resource(detect.PodsGVR).Namespace("model-serving")
+	pod, err := pods.Get(ctx, "llama-3-8b-kserve-6649fb66c8-xnkd2", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NoError(t, unstructured.SetNestedField(pod.Object, "wc1-by-hand-node-1", "spec", "nodeName"))
+	require.NoError(t, unstructured.SetNestedField(pod.Object, "Running", "status", "phase"))
+	_, err = pods.Update(ctx, pod, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	for _, in := range []DeleteNodePoolInput{
+		{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply},
+		{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply, DryRun: true},
+		{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeCommit},
+	} {
+		_, err = svc.DeleteNodePool(asPerson(ctx), in)
+		assertRefused(t, err, "node pool wc1-gpu-a10g is the last one on wc1 and model serving goes with it: 1 model(s) are served on wc1 ("+model+")")
+		assert.Equal(t, &Refused{
+			Nodes:    []string{},
+			Idle:     []string{"wc1-gpu-a10g-node-1", "wc1-gpu-a10g-node-2"},
+			Models:   []string{model},
+			Hint:     refusedHint,
+			ReadFrom: readFromCluster,
+		}, refusedBlock(t, err))
+	}
+	assert.Len(t, poolClaims(t, l, "wc1-gpu-a10g"), 2, "nothing was written")
+	assert.Empty(t, fake.PullRequests())
+	_, err = l.targets[wc1APIServer].Resource(detect.LLMISVCGVR).Namespace("model-serving").Get(ctx, "llama-3-8b", metav1.GetOptions{})
+	require.NoError(t, err, "still served")
+
+	forced, err := svc.DeleteNodePool(ctx, DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply, Force: true, DryRun: true})
+	require.NoError(t, err)
+	assert.Contains(t, objectNames(forced), "would-delete HelmRelease org-acme/wc1-agent-platform")
+
+	_, err = l.installation.Resource(HelmReleaseGVR).Namespace("org-acme").Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease",
+		"metadata": map[string]any{"name": "wc1-gpu-l40s", "namespace": "org-acme", "labels": map[string]any{
+			compose.LabelChartName: compose.PoolChart, compose.LabelCluster: "wc1", "app.kubernetes.io/managed-by": "cluster-manager", "giantswarm.io/node-pool": "gpu-l40s",
+		}},
+		"spec": map[string]any{"values": map[string]any{"pool": map[string]any{"accelerator": "nvidia-l40s"}}},
+	}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	_, err = svc.DeleteNodePool(ctx, DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply, DryRun: true})
+	require.NoError(t, err, "the slice stays for the other pool")
+}
+
 // TestDeleteNodePoolIgnoresAnotherPoolsWaitingModel
 // (giantswarm/cluster-manager#88): with a second GPU pool on the cluster, a
 // model whose predictor waits for a node of that other pool — named by its
