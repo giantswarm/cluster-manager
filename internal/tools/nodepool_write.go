@@ -108,10 +108,11 @@ const (
 	readFromMachinePool = "machinePool"
 )
 
-// The hints of a refusal: what to expect once the pool is free.
+// The hints of a refusal: what to do before the re-run.
 const (
 	refusedHint            = "Free the pool and re-run delete_node_pool: idle nodes do not hold it back."
 	refusedHintServing     = "Stop serving the listed models and re-run delete_node_pool."
+	refusedHintWaiting     = "Stop serving the models in unscheduled and re-run delete_node_pool."
 	refusedHintMachinePool = "Karpenter removes an empty node about 10 minutes after its last pod and the MachinePool's list follows minutes later; a served model has to be unloaded first. With the cluster readable as you, delete_node_pool removes idle nodes itself."
 )
 

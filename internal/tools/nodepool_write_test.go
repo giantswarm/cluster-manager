@@ -1280,7 +1280,7 @@ func TestDeleteNodePoolRefusesWhileAPredictorWaitsForANode(t *testing.T) {
 		Idle:        []string{"wc1-gpu-a10g-node-1", "wc1-gpu-a10g-node-2"},
 		Models:      []string{"LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct)"},
 		Unscheduled: []string{"LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct)"},
-		Hint:        refusedHint,
+		Hint:        "Stop serving the models in unscheduled and re-run delete_node_pool.",
 		ReadFrom:    readFromCluster,
 	}, refusedBlock(t, err), "no busy node; the classic path's Pending predictor pod is nobody's and neither counts nor refuses")
 	assert.Len(t, poolClaims(t, lab, "wc1-gpu-a10g"), 2, "nothing was written")

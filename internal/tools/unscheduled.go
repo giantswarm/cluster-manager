@@ -230,6 +230,6 @@ func (s *Service) waitingGuard(ctx context.Context, t target, pool string, last 
 	}
 	return &ErrRefused{
 		Reason:  reason,
-		Refused: &Refused{Nodes: []string{}, Idle: nodeNames(idle), Models: all, Unscheduled: names, Hint: refusedHint, ReadFrom: readFromCluster},
+		Refused: &Refused{Nodes: []string{}, Idle: nodeNames(idle), Models: all, Unscheduled: names, Hint: refusedHintWaiting, ReadFrom: readFromCluster},
 	}
 }
