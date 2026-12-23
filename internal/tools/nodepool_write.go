@@ -112,7 +112,7 @@ const (
 const (
 	refusedHint            = "Free the pool and re-run delete_node_pool: idle nodes do not hold it back."
 	refusedHintServing     = "Stop serving the listed models and re-run delete_node_pool."
-	refusedHintWaiting     = "Stop serving the models in unscheduled and re-run delete_node_pool."
+	refusedHintWaiting     = "Stop serving the models that wait for a node, then re-run delete_node_pool."
 	refusedHintMachinePool = "Karpenter removes an empty node about 10 minutes after its last pod and the MachinePool's list follows minutes later. With the cluster readable as you, delete_node_pool removes idle nodes itself."
 )
 
@@ -900,7 +900,8 @@ func backendTargetName(t compose.BackendTarget) string {
 // DeleteNodePool removes what create_node_pool created. Unless forced, it
 // refuses while a node of the pool is busy, naming the nodes, what holds them
 // and the models served on the cluster (nodesGuard), and while any model is
-// served when the serving goes with the pool (guardServingTeardown). It removes
+// served when something model serving needs goes with the pool
+// (servingTeardownGuard). It removes
 // the pool's idle nodes itself, through their NodeClaims on the cluster,
 // before anything else (giantswarm/cluster-manager#49); forced, every node of
 // the pool goes so, first and once more at the end for one Karpenter
@@ -985,8 +986,12 @@ func (s *Service) DeleteNodePool(ctx context.Context, in DeleteNodePoolInput) (*
 			return nil, &ErrRefused{Reason: fmt.Sprintf("HelmRelease %s/%s is in git: Flux Kustomization %s applies it, so a live delete would be undone — remove the pool with mode commit, and after the merge, where the Kustomization does not prune, with mode apply", ns, release, ks)}
 		}
 	}
-	if slice != nil && !in.Force {
-		if err := guardServingTeardown(ctx, t, release, idle); err != nil {
+	if !in.Force {
+		dependencies, err := servingDependencies(ctx, dyn, c, targets, slice)
+		if err != nil {
+			return nil, err
+		}
+		if err := servingTeardownGuard(ctx, t, release, dependencies, idle); err != nil {
 			return nil, err
 		}
 	}
@@ -1341,17 +1346,46 @@ func (s *Service) nodesGuard(ctx context.Context, dyn dynamic.Interface, c *unst
 	}
 }
 
-// guardServingTeardown refuses to delete the pool the cluster's model serving
-// goes with while an LLMInferenceService is left on the cluster, on whatever
-// node its predictor runs: without the slice's controller and backend it
-// stops being served.
-func guardServingTeardown(ctx context.Context, t target, release string, idle []*poolNode) error {
-	modelDescriptions, err := servedModelsGuard(ctx, t)
+// servingDependencies names what of a removal's targets served models need, on
+// whatever node their predictors run: the slice release with the llm-d
+// controller, the backend registration model-manager reaches them through, and
+// the GPU operator release cluster-manager created, whose device plugin offers
+// the GPUs of every node.
+func servingDependencies(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured, targets []objectRef, slice *unstructured.Unstructured) ([]string, error) {
+	var names []string
+	if slice != nil {
+		names = append(names, "HelmRelease "+slice.GetNamespace()+"/"+slice.GetName())
+	}
+	for _, target := range targets {
+		switch {
+		case target.gvr == compose.ConfigMapGVR:
+			names = append(names, "ConfigMap "+target.ns+"/"+target.name)
+		case target.gvr == HelmReleaseGVR && target.name == compose.OperatorReleaseName(c.GetName()):
+			operator, err := getOptional(ctx, dyn, target.gvr, target.ns, target.name)
+			if err != nil {
+				return nil, err
+			}
+			if operator != nil && compose.OwnedBy(operator) {
+				names = append(names, "HelmRelease "+target.ns+"/"+target.name)
+			}
+		}
+	}
+	return names, nil
+}
+
+// servingTeardownGuard refuses to delete the pool that takes dependencies
+// (servingDependencies) with it while an LLMInferenceService is left on the
+// cluster.
+func servingTeardownGuard(ctx context.Context, t target, release string, dependencies []string, idle []*poolNode) error {
+	if len(dependencies) == 0 {
+		return nil
+	}
+	modelDescriptions, err := servedModelsGuard(ctx, t, "delete the pool")
 	var refused *ErrRefused
 	if !errors.As(err, &refused) {
 		return err
 	}
-	refused.Reason = fmt.Sprintf("deleting node pool %s also removes the model serving of %s: %s", release, t.Cluster, refused.Reason)
+	refused.Reason = fmt.Sprintf("deleting node pool %s also removes what model serving on %s needs (%s): %s", release, t.Cluster, strings.Join(dependencies, ", "), refused.Reason)
 	if len(modelDescriptions) > 0 {
 		refused.Refused = &Refused{Nodes: []string{}, Idle: nodeNames(idle), Models: modelDescriptions, Hint: refusedHintServing, ReadFrom: readFromCluster}
 	}

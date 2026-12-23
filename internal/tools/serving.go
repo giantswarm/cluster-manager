@@ -217,7 +217,7 @@ func (s *Service) DisableModelServing(ctx context.Context, in ModelServingInput)
 	}
 	t := s.target(ctx, dyn, c)
 	if !in.Force {
-		if _, err := servedModelsGuard(ctx, t); err != nil {
+		if _, err := servedModelsGuard(ctx, t, "remove the serving slice"); err != nil {
 			return nil, err
 		}
 	}
@@ -720,18 +720,18 @@ func poolValues(hr *unstructured.Unstructured) (string, []string) {
 
 // servedModelsGuard refuses while models are served on the target, and
 // describes them, in the refusal and on their own; plainly when the target
-// cannot be read as the caller.
-func servedModelsGuard(ctx context.Context, t target) (descriptions []string, err error) {
+// cannot be read as the caller. forced is what the refusal says force does.
+func servedModelsGuard(ctx context.Context, t target, forced string) (descriptions []string, err error) {
 	if t.Reader == nil {
-		return nil, &ErrRefused{Reason: fmt.Sprintf("cannot tell whether models are served on %s (%s): make the cluster readable as you and re-run, or pass force to remove the serving slice regardless", t.Cluster, t.Reason)}
+		return nil, &ErrRefused{Reason: fmt.Sprintf("cannot tell whether models are served on %s (%s): make the cluster readable as you and re-run, or pass force to %s regardless", t.Cluster, t.Reason, forced)}
 	}
 	models, err := detect.ServedModels(ctx, t.Reader)
 	if err != nil {
-		return nil, &ErrRefused{Reason: fmt.Sprintf("cannot tell whether models are served on %s (%v): re-run once you may list its inference services, or pass force to remove the serving slice regardless", t.Cluster, err)}
+		return nil, &ErrRefused{Reason: fmt.Sprintf("cannot tell whether models are served on %s (%v): re-run once you may list its inference services, or pass force to %s regardless", t.Cluster, err, forced)}
 	}
 	if len(models) > 0 {
 		descriptions = describeModels(models)
-		return descriptions, &ErrRefused{Reason: fmt.Sprintf("%d model(s) are served on %s (%s): stop serving them first (model-manager's stop_serving_model, or the cluster's Serving group), or pass force to remove the serving slice regardless", len(models), t.Cluster, strings.Join(descriptions, ", "))}
+		return descriptions, &ErrRefused{Reason: fmt.Sprintf("%d model(s) are served on %s (%s): stop serving them first (model-manager's stop_serving_model, or the cluster's Serving group), or pass force to %s regardless", len(models), t.Cluster, strings.Join(descriptions, ", "), forced)}
 	}
 	return nil, nil
 }

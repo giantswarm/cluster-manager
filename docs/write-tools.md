@@ -21,6 +21,10 @@ answer, the connection a call after a start opens cold), or the request's own de
 earlier. The answer then comes back with `partial: true`, the objects not reached as `pending` and
 `nextStep` naming the re-run, which writes them first.
 
+`delete_node_pool` without `force` is refused while an `LLMInferenceService` is left on the cluster and
+something it needs goes with the pool: the slice release, the backend registration, or the GPU
+operator release cluster-manager created. The refusal names what would go.
+
 The deletes take the same budget. In mode apply `delete_node_pool` on the last pool and
 `disable_model_serving` remove the serving slice in order, once no `LLMInferenceService` is left on
 the cluster, or with `force`. `delete_node_pool` keeps a slice release that carries another slice:

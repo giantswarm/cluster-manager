@@ -124,7 +124,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 	opts := append(tracingOptions(),
 		brandmcpgo.WithGiantSwarmIcon(),
 		mcpserver.WithToolCapabilities(false),
-		mcpserver.WithInstructions("Manage the clusters of this Giant Swarm installation and their GPU node pools. list_clusters names every cluster with its organization, release, whether it is the installation's own cluster, whether the GPU operator and the serving layer are present and who provides them, and its GPU pool releases; list_releases names the installation's releases with the ones a new cluster may run; create_cluster composes a workload cluster (the release chart's HelmRelease, its OCIRepository and a values ConfigMap in the organization's namespace), checked against the release chart's schema, and lands it as you or, in mode commit, opens the pull request that adds it to the repository owning the organization; delete_cluster removes a cluster create_cluster created, as you, its GPU pools with it, and refuses the installation's own cluster and one Flux applies from git; list_node_pools shows one cluster's MachinePools with the pool's Kubernetes version and the control plane's side by side; create_node_pool composes a GPU pool's release (gpu-node-pool chart) from the cluster's current release and settings and lands it as you — a second call on the same name is the update, dryRun the drift check; delete_node_pool removes what create_node_pool created, the pool's idle nodes first, and refuses while a node of the pool is busy, or while any model is served when model serving goes with the pool; enable_model_serving and disable_model_serving switch the serving slice (KServe, the models Gateway) on or off for a cluster through its one <cluster>-agent-platform release, with or without a GPU pool; remove_model_cache removes a cluster's model cache — the claims that outlive every pool and are billed while they exist — after switching the slice to serve without it; list_chart_versions, get_chart_default_values and get_chart_values_schema read an app chart's versions, default values and values schema from a registry on this server's allow list. Every cluster call runs as you: what you may read is what these tools list, what you may write is what they change."),
+		mcpserver.WithInstructions("Manage the clusters of this Giant Swarm installation and their GPU node pools. list_clusters names every cluster with its organization, release, whether it is the installation's own cluster, whether the GPU operator and the serving layer are present and who provides them, and its GPU pool releases; list_releases names the installation's releases with the ones a new cluster may run; create_cluster composes a workload cluster (the release chart's HelmRelease, its OCIRepository and a values ConfigMap in the organization's namespace), checked against the release chart's schema, and lands it as you or, in mode commit, opens the pull request that adds it to the repository owning the organization; delete_cluster removes a cluster create_cluster created, as you, its GPU pools with it, and refuses the installation's own cluster and one Flux applies from git; list_node_pools shows one cluster's MachinePools with the pool's Kubernetes version and the control plane's side by side; create_node_pool composes a GPU pool's release (gpu-node-pool chart) from the cluster's current release and settings and lands it as you — a second call on the same name is the update, dryRun the drift check; delete_node_pool removes what create_node_pool created, the pool's idle nodes first, and refuses while a node of the pool is busy, or while any model is served when something model serving needs goes with the pool; enable_model_serving and disable_model_serving switch the serving slice (KServe, the models Gateway) on or off for a cluster through its one <cluster>-agent-platform release, with or without a GPU pool; remove_model_cache removes a cluster's model cache — the claims that outlive every pool and are billed while they exist — after switching the slice to serve without it; list_chart_versions, get_chart_default_values and get_chart_values_schema read an app chart's versions, default values and values schema from a registry on this server's allow list. Every cluster call runs as you: what you may read is what these tools list, what you may write is what they change."),
 	)
 	s := mcpserver.NewMCPServer("cluster-manager", version, opts...)
 	t := &handlers{svc: svc, version: version}
@@ -217,8 +217,8 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 	), t.createNodePool)
 
 	s.AddTool(mcp.NewTool(ToolDeleteNodePool,
-		tooldescmcpgo.Describe("Delete a GPU node pool create_node_pool created; the last one also removes cluster-manager's unshared serving release.",
-			"Refused unless force while a node of the pool is busy, a served model waits for one, or model serving goes with the pool while any LLMInferenceService is left: stop serving what it names first, model-manager's models with stop_serving_model. "+
+		tooldescmcpgo.Describe("Delete a GPU node pool create_node_pool created; the last one takes the model serving cluster-manager set up with it.",
+			"Refused unless force while a node of the pool is busy, a served model waits for one, or anything serving needs goes with the pool while any LLMInferenceService is left: stop serving what it names first, model-manager's models with stop_serving_model. "+
 				"Does not wait for the instances to go: list_node_pools shows them. While pools are left, an existing backend registration is re-written for them. "+
 				"A re-run once the pool is gone names what it left; forced, removes its NodeClaims."),
 		clusterArg(),
@@ -881,31 +881,33 @@ const statusGrantRequired = "grant_required"
 // errResult is a tool error: the message names the cause so the caller can
 // act on it (a missing cluster, an ambiguous name, a refused read). A missing
 // provider App grant also carries {"status": "grant_required", "apps":
-// [<app>]} as structured content, which muster answers with the App's
-// sign-in, and as a second text content serializing it.
+// [<app>]}, which muster answers with the App's sign-in, a refusal
+// {"refused": {nodes, models, hint, …}} and a not-found {"notFound":
+// {cluster, namespace, nothingLeft}} (structuredError).
 func errResult(err error) *mcp.CallToolResult {
 	if grant, ok := errors.AsType[*tools.ErrGrantRequired](err); ok {
-		structured := map[string]any{"status": statusGrantRequired, "apps": []string{grant.App}, "message": grant.Reason}
-		block, _ := json.Marshal(structured)
-		return &mcp.CallToolResult{IsError: true, StructuredContent: structured, Content: []mcp.Content{mcp.NewTextContent(statusGrantRequired + ": " + grant.Reason), mcp.NewTextContent(string(block))}}
+		return structuredError(statusGrantRequired+": "+grant.Reason, map[string]any{"status": statusGrantRequired, "apps": []string{grant.App}, "message": grant.Reason})
 	}
 	var refused *tools.ErrRefused
 	if errors.As(err, &refused) && refused.Refused != nil {
-		// The structured refusal beside the text: a second text content
-		// carrying {"refused": {nodes, models, hint}}.
-		block, _ := json.Marshal(map[string]any{"refused": refused.Refused})
-		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{mcp.NewTextContent(err.Error()), mcp.NewTextContent(string(block))}}
+		return structuredError(err.Error(), map[string]any{"refused": refused.Refused, "message": err.Error()})
 	}
 	var notFound *tools.ErrNotFound
 	if errors.As(err, &notFound) {
 		text := err.Error() + ": list_clusters names the clusters you may see"
 		if notFound.NotFound != nil {
-			// The structured not-found beside the text: a second text
-			// content carrying {"notFound": {cluster, namespace, nothingLeft}}.
-			block, _ := json.Marshal(map[string]any{"notFound": notFound.NotFound})
-			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{mcp.NewTextContent(text), mcp.NewTextContent(string(block))}}
+			return structuredError(text, map[string]any{"notFound": notFound.NotFound, "message": text})
 		}
 		return mcp.NewToolResultError(text)
 	}
 	return mcp.NewToolResultError(err.Error())
+}
+
+// structuredError is a tool error with structured content beside its text,
+// also serialized as a second text content for clients that read only text.
+// structured repeats the text as its message: a client may show the
+// structured content alone.
+func structuredError(text string, structured map[string]any) *mcp.CallToolResult {
+	block, _ := json.Marshal(structured)
+	return &mcp.CallToolResult{IsError: true, StructuredContent: structured, Content: []mcp.Content{mcp.NewTextContent(text), mcp.NewTextContent(string(block))}}
 }
