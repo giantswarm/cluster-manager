@@ -306,7 +306,7 @@ func TestDeleteNodePool(t *testing.T) {
 		Nodes:    []string{"wc1-gpu-a10g-node-1"},
 		Idle:     []string{"wc1-gpu-a10g-node-2"},
 		Models:   []string{"LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct)"},
-		Hint:     refusedHint,
+		Hint:     "Stop serving the model(s), in the cluster's Serving group or with model-manager's stop_serving_model, and re-run: delete_node_pool removes the pool's idle nodes itself and completes the teardown in one call.",
 		ReadFrom: readFromCluster,
 	}, refusedBlock(t, err), "the structured refusal beside the text (giantswarm/cluster-manager#41): the DaemonSet's, the finished and the preemptible pod hold nothing")
 

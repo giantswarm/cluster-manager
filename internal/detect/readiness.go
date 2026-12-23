@@ -142,8 +142,8 @@ type ServingReadiness struct {
 	ModelsGateway *GatewayState `json:"modelsGateway"`
 	// Webhook is the llmisvc admission webhook's readiness — whether the
 	// Service its configurations call has a ready endpoint and the CA bundle
-	// is injected, what a serve_model needs to pass admission; null when the
-	// cluster cannot be read.
+	// is injected, what a new LLMInferenceService needs to pass admission;
+	// null when the cluster cannot be read.
 	Webhook *WebhookState `json:"webhook"`
 	// Cache is the model cache as cluster-manager's slice release states it
 	// in its values (the chart's defaults where they name nothing): whether

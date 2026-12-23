@@ -52,7 +52,7 @@ const (
 // carries its CA bundle. The controller's HelmRelease reads Ready once Helm's
 // install finished and its Deployment counts an available replica before the
 // webhook Service has an endpoint and cert-manager has injected the bundle;
-// a serve_model in that window fails admission with "failed calling webhook"
+// an LLMInferenceService created in that window fails admission with "failed calling webhook"
 // (giantswarm/cluster-manager#166).
 type WebhookState struct {
 	// Configurations names the webhook configurations admitting
@@ -170,7 +170,7 @@ func (w *WebhookState) evidence() string {
 // admitsLLMISVC reports whether a webhook's rules name LLMInferenceServices.
 // Named, not covered: a policy engine's webhook with a wildcard rule (kyverno's
 // TTL webhook admits `*`/`*`) admits them too, but it is not the llmisvc
-// webhook a serve_model needs, and its endpoints are not the controller's.
+// webhook that has to answer, and its endpoints are not the controller's.
 func admitsLLMISVC(hook map[string]any) bool {
 	rules, _, _ := unstructured.NestedSlice(hook, "rules")
 	for _, r := range rules {
