@@ -82,7 +82,8 @@ type Refused struct {
 	Unscheduled []string `json:"unscheduled,omitempty"`
 	Hint        string   `json:"hint"`
 	// ReadFrom is what the guard judged from: `cluster` (the pool's
-	// NodeClaims and Nodes with the pods on them, read as the caller) or
+	// NodeClaims and Nodes with the pods on them, and the models served on
+	// the cluster, read as the caller) or
 	// `machinePool` (the MachinePool's provider IDs, when the cluster cannot
 	// be read as the caller).
 	ReadFrom string `json:"readFrom"`
