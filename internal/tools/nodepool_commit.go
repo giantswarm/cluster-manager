@@ -3,9 +3,11 @@ package tools
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/giantswarm/gitops-commit/layout"
 	"github.com/giantswarm/gitops-commit/manifest"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
@@ -111,9 +113,10 @@ func (s *Service) commitCreate(ctx context.Context, dyn dynamic.Interface, c *un
 
 // commitDelete opens delete_node_pool's removal pull request: the files of
 // every release the live removal would delete (removalTargets), the backend
-// document re-written or removed live. A pool that is not in the repository
-// was landed in apply mode and is removed in apply mode.
-func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured, in DeleteNodePoolInput, targets []objectRef, backend *applyPlan, last bool, out *WriteResult, start time.Time, warmup time.Duration) error {
+// document re-written or removed live. removesServingSlice says that the slice
+// release is one of targets. A pool that is not in the repository was landed
+// in apply mode and is removed in apply mode.
+func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured, in DeleteNodePoolInput, targets []objectRef, removesServingSlice bool, backend *applyPlan, out *WriteResult, start time.Time, warmup time.Duration) error {
 	loc, err := commitLocationFor(ctx, dyn, c)
 	if err != nil {
 		return err
@@ -189,19 +192,30 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 			out.Objects = append(out.Objects, *act)
 		}
 	}
-	what := fmt.Sprintf("Removes the GPU node pool `%s` from the cluster `%s/%s`", in.Name, c.GetNamespace(), c.GetName())
-	if last {
-		what += ", its last pool: the GPU operator and the serving layer cluster-manager composed go with it"
+	summary := fmt.Sprintf("Removes the GPU node pool `%s` from the cluster `%s/%s`", in.Name, c.GetNamespace(), c.GetName())
+	if out.LastPool {
+		summary += ", the last one cluster-manager manages there"
+	}
+	operatorFile := pc.fileOf("HelmRelease", compose.OperatorReleaseName(c.GetName()))
+	if slices.ContainsFunc(plan.Files, func(f layout.File) bool { return f.Path == operatorFile && f.Action == layout.Remove }) {
+		summary += ", and the GPU operator"
+	}
+	if out.SliceKept != "" {
+		summary += fmt.Sprintf(". HelmRelease `%s` carries another slice and stays", out.SliceKept)
 	}
 	title := fmt.Sprintf("feat(%s): remove GPU node pool %s", c.GetName(), in.Name)
-	res, err := plan.open(ctx, pc.gh, "cluster-manager/remove-"+release, title, pc.body(what, "delete_node_pool", plan, nil), in.DryRun)
+	res, err := plan.open(ctx, pc.gh, "cluster-manager/remove-"+release, title, pc.body(summary, "delete_node_pool", plan, nil), in.DryRun)
 	if err != nil {
 		return err
 	}
 	if pc.loc.prune {
 		res.LiveSteps = append(res.LiveSteps, fmt.Sprintf("Flux prunes Kustomization %s: the merge removes the releases from the installation as Flux deletes them, without delete_node_pool's ordered teardown of the serving layer", pc.loc.kustomization))
 	} else {
-		res.LiveSteps = append(res.LiveSteps, fmt.Sprintf("Flux does not prune Kustomization %s (spec.prune false): after the merge the releases stay on the installation — remove them with delete_node_pool {cluster: %s, name: %s, mode: apply}, which tears the serving layer down in order", pc.loc.kustomization, c.GetName(), in.Name))
+		teardown := ""
+		if removesServingSlice {
+			teardown = ", which tears the serving layer down in order and refuses while models are served unless force"
+		}
+		res.LiveSteps = append(res.LiveSteps, fmt.Sprintf("Flux does not prune Kustomization %s (spec.prune false): after the merge the releases stay on the installation — remove them with delete_node_pool {cluster: %s, name: %s, mode: apply}%s", pc.loc.kustomization, c.GetName(), in.Name, teardown))
 	}
 	out.Commit = res
 	out.NextStep = pc.nextStep(plan, res, in.DryRun, "the removal")

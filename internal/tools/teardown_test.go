@@ -561,15 +561,15 @@ func TestDeleteLastPoolRetriesAStuckChildRelease(t *testing.T) {
 }
 
 // TestDeleteLastPoolUnreadableTarget: without force, a cluster that cannot
-// be read as the caller is a refusal — whether the configs are gone cannot
-// be told; force proceeds with a warning.
+// be read as the caller is a refusal — whether models are served cannot be
+// told; force proceeds with a warning.
 func TestDeleteLastPoolUnreadableTarget(t *testing.T) {
 	l, svc := servingLab(t, "wc1-configs.yaml")
 	emptyPool(t, l)
 	l.unreachable(wc1APIServer)
 	ctx := context.Background()
 	_, err := svc.DeleteNodePool(ctx, DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply})
-	assertRefused(t, err, "cannot tell whether the LLMInferenceServiceConfigs of agent-platform on wc1 are gone (cluster wc1 not readable as you through "+wc1APIServer+": connection refused): the serving slice is removed in order so none is left terminating — make the cluster readable as you and re-run, or pass force")
+	assertRefused(t, err, "deleting node pool wc1-gpu-a10g also removes what model serving on wc1 needs (HelmRelease org-acme/wc1-agent-platform, ConfigMap agent-platform/model-backend-kserve-wc1): cannot tell whether models are served on wc1 (cluster wc1 not readable as you through "+wc1APIServer+": connection refused): make the cluster readable as you and re-run, or pass force")
 	_, err = l.installation.Resource(HelmReleaseGVR).Namespace("org-acme").Get(ctx, "wc1-gpu-a10g", metav1.GetOptions{})
 	require.NoError(t, err, "a refusal deletes nothing")
 

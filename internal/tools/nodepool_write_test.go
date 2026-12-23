@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/giantswarm/gitops-commit/layout"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -306,7 +308,7 @@ func TestDeleteNodePool(t *testing.T) {
 		Nodes:    []string{"wc1-gpu-a10g-node-1"},
 		Idle:     []string{"wc1-gpu-a10g-node-2"},
 		Models:   []string{"LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct)"},
-		Hint:     "Free the pool and re-run: delete_node_pool removes its idle nodes itself and completes the teardown in one call.",
+		Hint:     "Free the pool and re-run delete_node_pool: idle nodes do not hold it back.",
 		ReadFrom: readFromCluster,
 	}, refusedBlock(t, err), "the structured refusal beside the text (giantswarm/cluster-manager#41): the DaemonSet's, the finished and the preemptible pod hold nothing")
 
@@ -1279,7 +1281,7 @@ func TestDeleteNodePoolRefusesWhileAPredictorWaitsForANode(t *testing.T) {
 		Idle:        []string{"wc1-gpu-a10g-node-1", "wc1-gpu-a10g-node-2"},
 		Models:      []string{"LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct)"},
 		Unscheduled: []string{"LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct)"},
-		Hint:        refusedHint,
+		Hint:        "Stop serving the models that wait for a node, then re-run delete_node_pool.",
 		ReadFrom:    readFromCluster,
 	}, refusedBlock(t, err), "no busy node; the classic path's Pending predictor pod is nobody's and neither counts nor refuses")
 	assert.Len(t, poolClaims(t, lab, "wc1-gpu-a10g"), 2, "nothing was written")
@@ -1303,6 +1305,183 @@ func TestDeleteNodePoolRefusesWhileAPredictorWaitsForANode(t *testing.T) {
 	forced, err := svc.DeleteNodePool(ctx, DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply, Force: true, DryRun: true})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"would-delete NodeClaim /wc1-gpu-a10g-k7m2p", "would-delete NodeClaim /wc1-gpu-a10g-q9x4z", "would-delete OCIRepository org-acme/wc1-gpu-a10g", "would-delete HelmRelease org-acme/wc1-gpu-a10g"}, objectNames(forced), "force judges no model; the pool's NodeClaims go first")
+}
+
+// TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool: the serving slice
+// goes with the cluster's last pool and takes down every model, also one whose
+// predictor runs on a node outside the pool. Where the slice stays, no such
+// model holds the delete.
+func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
+	ctx := t.Context()
+	const model = "LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct)"
+	const sliceFile = commitDir + "/wc1-agent-platform.yaml"
+	l, fake := commitLab(t, map[string][]byte{
+		commitDir + "/wc1-gpu-a10g.yaml":     []byte("kind: HelmRelease\n"),
+		commitDir + "/wc1-gpu-operator.yaml": []byte("kind: HelmRelease\n"),
+		sliceFile:                            []byte("kind: HelmRelease\n"),
+	})
+	removed := func(out *WriteResult) []string {
+		var paths []string
+		for _, f := range out.Commit.Files {
+			if f.Action == string(layout.Remove) {
+				paths = append(paths, f.Path)
+			}
+		}
+		return paths
+	}
+	servingLabOf(t, l.target(t, wc1APIServer, "wc1-waiting.yaml").finalizing(t, wc1APIServer))
+	svc := l.service(Config{Installation: "gazelle"}, withFake(fake))
+	pods := l.targets[wc1APIServer].Resource(detect.PodsGVR).Namespace("model-serving")
+	pod, err := pods.Get(ctx, "llama-3-8b-kserve-6649fb66c8-xnkd2", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NoError(t, unstructured.SetNestedField(pod.Object, "wc1-by-hand-node-1", "spec", "nodeName"))
+	require.NoError(t, unstructured.SetNestedField(pod.Object, "Running", "status", "phase"))
+	_, err = pods.Update(ctx, pod, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	const byHand = "LLMInferenceService elsewhere/by-hand (acme/by-hand)"
+	_, err = l.targets[wc1APIServer].Resource(detect.LLMISVCGVR).Namespace("elsewhere").Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": detect.LLMISVCGVR.GroupVersion().String(), "kind": detect.KindLLMISVC,
+		"metadata": map[string]any{"name": "by-hand", "namespace": "elsewhere"},
+		"spec":     map[string]any{"model": map[string]any{"name": "acme/by-hand"}},
+	}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	const needs = "HelmRelease org-acme/wc1-agent-platform, ConfigMap agent-platform/model-backend-kserve-wc1"
+	backends := backendDocuments(t, l)
+	require.NotEmpty(t, backends)
+	for _, in := range []DeleteNodePoolInput{
+		{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply},
+		{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply, DryRun: true},
+		{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeCommit},
+	} {
+		_, err = svc.DeleteNodePool(asPerson(ctx), in)
+		assertRefused(t, err, "deleting node pool wc1-gpu-a10g also removes what model serving on wc1 needs ("+needs+"): 2 model(s) are served on wc1 ("+byHand+", "+model+")")
+		assert.Equal(t, &Refused{
+			Nodes:    []string{},
+			Idle:     []string{"wc1-gpu-a10g-node-1", "wc1-gpu-a10g-node-2"},
+			Models:   []string{byHand, model},
+			Hint:     "Stop serving the listed models and re-run delete_node_pool.",
+			ReadFrom: readFromCluster,
+		}, refusedBlock(t, err))
+	}
+	assert.Len(t, poolClaims(t, l, "wc1-gpu-a10g"), 2, "nothing was written")
+	assert.Empty(t, fake.PullRequests())
+	assert.Equal(t, backends, backendDocuments(t, l))
+	_, err = l.targets[wc1APIServer].Resource(detect.LLMISVCGVR).Namespace("model-serving").Get(ctx, "llama-3-8b", metav1.GetOptions{})
+	require.NoError(t, err, "still served")
+
+	forced, err := svc.DeleteNodePool(ctx, DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply, Force: true, DryRun: true})
+	require.NoError(t, err)
+	assert.Contains(t, objectNames(forced), "would-delete HelmRelease org-acme/wc1-agent-platform")
+
+	_, err = l.installation.Resource(HelmReleaseGVR).Namespace("org-acme").Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease",
+		"metadata": map[string]any{"name": "wc1-gpu-l40s", "namespace": "org-acme", "labels": map[string]any{
+			compose.LabelChartName: compose.PoolChart, compose.LabelCluster: "wc1", "app.kubernetes.io/managed-by": "cluster-manager", "giantswarm.io/node-pool": "gpu-l40s",
+		}},
+		"spec": map[string]any{"values": map[string]any{"pool": map[string]any{"accelerator": "nvidia-l40s"}}},
+	}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	kept, err := svc.DeleteNodePool(ctx, DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply, DryRun: true})
+	require.NoError(t, err, "the slice stays for the other pool")
+	assert.NotContains(t, objectNames(kept), "would-delete HelmRelease org-acme/wc1-agent-platform")
+
+	releases := l.installation.Resource(HelmReleaseGVR).Namespace("org-acme")
+	require.NoError(t, releases.Delete(ctx, "wc1-gpu-l40s", metav1.DeleteOptions{}))
+	slice, err := releases.Get(ctx, "wc1-agent-platform", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NoError(t, unstructured.SetNestedField(slice.Object, true, "spec", "values", "components", "kagent", "enabled"))
+	_, err = releases.Update(ctx, slice, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	shared, err := svc.DeleteNodePool(asPerson(ctx), DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeCommit})
+	require.NoError(t, err, "a release that carries another slice stays")
+	assert.Equal(t, "org-acme/wc1-agent-platform", shared.SliceKept)
+	assert.Contains(t, removed(shared), commitDir+"/wc1-gpu-operator.yaml")
+	assert.NotContains(t, removed(shared), sliceFile)
+	const teardown = "tears the serving layer down in order and refuses while models are served"
+	assert.NotContains(t, strings.Join(shared.Commit.LiveSteps, "\n"), teardown)
+	require.Len(t, fake.PullRequests(), 1)
+	assert.Contains(t, fake.PullRequests()[0].Body, "the last one cluster-manager manages there, and the GPU operator. HelmRelease `org-acme/wc1-agent-platform` carries another slice and stays.")
+
+	slice, err = releases.Get(ctx, "wc1-agent-platform", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NoError(t, unstructured.SetNestedField(slice.Object, false, "spec", "values", "components", "kagent", "enabled"))
+	_, err = releases.Update(ctx, slice, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	goes, err := svc.DeleteNodePool(asPerson(ctx), DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeCommit, Force: true, DryRun: true})
+	require.NoError(t, err)
+	assert.Contains(t, removed(goes), sliceFile)
+	assert.Contains(t, strings.Join(goes.Commit.LiveSteps, "\n"), teardown)
+
+	labelFlux(t, l, HelmReleaseGVR, "org-acme", "wc1-gpu-a10g", "acme-clusters-wc1")
+	listing("acme-clusters-wc1", "org-acme_wc1-gpu-a10g_helm.toolkit.fluxcd.io_HelmRelease")(t, l)
+	_, err = svc.DeleteNodePool(asPerson(ctx), DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply})
+	assertRefused(t, err, "HelmRelease org-acme/wc1-gpu-a10g is in git")
+}
+
+// TestDeleteLastPoolRefusesOnWhatServingNeeds: with the slice release staying,
+// or none of cluster-manager's on the cluster, the last pool still takes the GPU
+// operator or the backend registration from a model served outside it. An
+// operator release someone else owns stays, and holds nothing.
+func TestDeleteLastPoolRefusesOnWhatServingNeeds(t *testing.T) {
+	const (
+		model    = "LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct)"
+		operator = "HelmRelease org-acme/wc1-gpu-operator"
+		backend  = "ConfigMap agent-platform/model-backend-kserve-wc1"
+	)
+	for _, tc := range []struct {
+		name            string
+		sharedSlice     bool
+		operatorManager string
+		needs           string
+	}{
+		{name: "shared slice release, cluster-manager's operator", sharedSlice: true, operatorManager: "cluster-manager", needs: operator},
+		{name: "shared slice release, someone else's operator", sharedSlice: true, operatorManager: "Helm"},
+		{name: "no slice release of cluster-manager's", needs: backend},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			l := newLab(t, "installation.yaml").target(t, wc1APIServer, "wc1-waiting.yaml").finalizing(t, wc1APIServer)
+			_, svc := servingLabOf(t, l)
+			pods := l.targets[wc1APIServer].Resource(detect.PodsGVR).Namespace("model-serving")
+			pod, err := pods.Get(ctx, "llama-3-8b-kserve-6649fb66c8-xnkd2", metav1.GetOptions{})
+			require.NoError(t, err)
+			require.NoError(t, unstructured.SetNestedField(pod.Object, "wc1-by-hand-node-1", "spec", "nodeName"))
+			require.NoError(t, unstructured.SetNestedField(pod.Object, "Running", "status", "phase"))
+			_, err = pods.Update(ctx, pod, metav1.UpdateOptions{})
+			require.NoError(t, err)
+
+			releases := l.installation.Resource(HelmReleaseGVR).Namespace("org-acme")
+			if tc.sharedSlice {
+				slice, err := releases.Get(ctx, "wc1-agent-platform", metav1.GetOptions{})
+				require.NoError(t, err)
+				require.NoError(t, unstructured.SetNestedField(slice.Object, true, "spec", "values", "components", "kagent", "enabled"))
+				_, err = releases.Update(ctx, slice, metav1.UpdateOptions{})
+				require.NoError(t, err)
+			} else {
+				require.NoError(t, releases.Delete(ctx, "wc1-agent-platform", metav1.DeleteOptions{}))
+			}
+			if tc.operatorManager != "" {
+				_, err := releases.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+					"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease",
+					"metadata": map[string]any{"name": "wc1-gpu-operator", "namespace": "org-acme", "labels": map[string]any{"app.kubernetes.io/managed-by": tc.operatorManager}},
+				}}, metav1.CreateOptions{})
+				require.NoError(t, err)
+			}
+
+			_, err = svc.DeleteNodePool(ctx, DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply, DryRun: true})
+			if tc.needs == "" {
+				assert.NotContains(t, fmt.Sprint(err), "needs (")
+				return
+			}
+			assertRefused(t, err, "deleting node pool wc1-gpu-a10g also removes what model serving on wc1 needs ("+tc.needs+"): 1 model(s) are served on wc1 ("+model+")")
+			assert.Equal(t, []string{model}, refusedBlock(t, err).Models)
+			forced, err := svc.DeleteNodePool(ctx, DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply, DryRun: true, Force: true})
+			require.NoError(t, err)
+			assert.Contains(t, objectNames(forced), "would-delete "+tc.needs)
+		})
+	}
 }
 
 // TestDeleteNodePoolIgnoresAnotherPoolsWaitingModel

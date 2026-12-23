@@ -198,7 +198,10 @@ func TestErrResultRefused(t *testing.T) {
 	assert.True(t, res.IsError)
 	require.Len(t, res.Content, 2)
 	assert.Equal(t, "node pool x still runs 1 busy node(s)", res.Content[0].(mcp.TextContent).Text)
-	assert.JSONEq(t, `{"refused":{"nodes":["ip-10-0-1-1"],"idle":["ip-10-0-1-2"],"models":[],"hint":"h","readFrom":"cluster"}}`, res.Content[1].(mcp.TextContent).Text)
+	assert.JSONEq(t, `{"refused":{"nodes":["ip-10-0-1-1"],"idle":["ip-10-0-1-2"],"models":[],"hint":"h","readFrom":"cluster"},"message":"node pool x still runs 1 busy node(s)"}`, res.Content[1].(mcp.TextContent).Text)
+	structured, err := json.Marshal(res.StructuredContent)
+	require.NoError(t, err)
+	assert.JSONEq(t, res.Content[1].(mcp.TextContent).Text, string(structured))
 
 	plain := errResult(&tools.ErrRefused{Reason: "mode commit is not available"})
 	assert.True(t, plain.IsError)
@@ -230,7 +233,10 @@ func TestErrResultNotFound(t *testing.T) {
 	assert.True(t, res.IsError)
 	require.Len(t, res.Content, 2)
 	assert.Equal(t, "cluster org-acme/dev01 (nothing of it is left) not found: list_clusters names the clusters you may see", res.Content[0].(mcp.TextContent).Text)
-	assert.JSONEq(t, `{"notFound":{"cluster":"dev01","namespace":"org-acme","nothingLeft":true}}`, res.Content[1].(mcp.TextContent).Text)
+	assert.JSONEq(t, `{"notFound":{"cluster":"dev01","namespace":"org-acme","nothingLeft":true},"message":"cluster org-acme/dev01 (nothing of it is left) not found: list_clusters names the clusters you may see"}`, res.Content[1].(mcp.TextContent).Text)
+	structured, err := json.Marshal(res.StructuredContent)
+	require.NoError(t, err)
+	assert.JSONEq(t, res.Content[1].(mcp.TextContent).Text, string(structured))
 
 	plain := errResult(&tools.ErrNotFound{What: "cluster nope"})
 	assert.True(t, plain.IsError)
