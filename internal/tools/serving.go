@@ -731,7 +731,7 @@ func servedModelsGuard(ctx context.Context, t target) (descriptions []string, er
 	}
 	if len(models) > 0 {
 		descriptions = describeModels(models)
-		return descriptions, &ErrRefused{Reason: fmt.Sprintf("%d model(s) are served on %s (%s): unload them first (model-manager's unload_model, or the cluster's Serving group), or pass force to remove the serving slice with them", len(models), t.Cluster, strings.Join(descriptions, ", "))}
+		return descriptions, &ErrRefused{Reason: fmt.Sprintf("%d model(s) are served on %s (%s): unload them first (model-manager's unload_model, or the cluster's Serving group), or pass force to remove the serving slice regardless", len(models), t.Cluster, strings.Join(descriptions, ", "))}
 	}
 	return nil, nil
 }

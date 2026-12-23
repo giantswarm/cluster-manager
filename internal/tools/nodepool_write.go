@@ -1340,14 +1340,14 @@ func (s *Service) nodesGuard(ctx context.Context, dyn dynamic.Interface, c *unst
 // node its predictor runs: without the slice's controller and backend it
 // stops being served.
 func guardServingTeardown(ctx context.Context, t target, release string, idle []*poolNode) error {
-	models, err := servedModelsGuard(ctx, t)
+	modelDescriptions, err := servedModelsGuard(ctx, t)
 	var refused *ErrRefused
 	if !errors.As(err, &refused) {
 		return err
 	}
 	refused.Reason = fmt.Sprintf("deleting node pool %s also removes the model serving of %s: %s", release, t.Cluster, refused.Reason)
-	if len(models) > 0 {
-		refused.Refused = &Refused{Nodes: []string{}, Idle: nodeNames(idle), Models: models, Hint: refusedHint, ReadFrom: readFromCluster}
+	if len(modelDescriptions) > 0 {
+		refused.Refused = &Refused{Nodes: []string{}, Idle: nodeNames(idle), Models: modelDescriptions, Hint: refusedHint, ReadFrom: readFromCluster}
 	}
 	return refused
 }

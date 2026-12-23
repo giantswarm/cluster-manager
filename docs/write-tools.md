@@ -34,7 +34,7 @@ the cluster, or with `force`. `delete_node_pool` keeps a slice release that carr
 5. with `delete_node_pool`, the pool's own objects last, its HelmRelease the very last, so the re-run finds the pool and
    continues where the teardown stands.
 
-With `force`, the `LLMInferenceService`s model-manager made go too, finalizer and all, once the
-controller is gone. Those made by hand or from Git are left, without a controller.
+In mode apply with `force`, the `LLMInferenceService`s model-manager made go too, finalizer and all,
+once the controller is gone. Those made by hand or from Git are left, without a controller.
 
 Every phase is timed in the log at debug (`--verbose`).
