@@ -1380,6 +1380,8 @@ func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 	shared, err := svc.DeleteNodePool(asPerson(ctx), DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeCommit})
 	require.NoError(t, err, "a release that carries another slice stays, and the model with it")
 	assert.Equal(t, "org-acme/wc1-agent-platform", shared.SliceKept)
+	const teardown = "tears the serving layer down in order and refuses while models are served"
+	assert.NotContains(t, strings.Join(shared.Commit.LiveSteps, "\n"), teardown)
 	require.Len(t, fake.PullRequests(), 1)
 	assert.Contains(t, fake.PullRequests()[0].Body, "the last one cluster-manager manages there. HelmRelease `org-acme/wc1-agent-platform` carries another slice and stays.")
 
@@ -1388,6 +1390,10 @@ func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 	require.NoError(t, unstructured.SetNestedField(slice.Object, false, "spec", "values", "components", "kagent", "enabled"))
 	_, err = releases.Update(ctx, slice, metav1.UpdateOptions{})
 	require.NoError(t, err)
+	goes, err := svc.DeleteNodePool(asPerson(ctx), DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeCommit, Force: true, DryRun: true})
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(goes.Commit.LiveSteps, "\n"), teardown)
+
 	labelFlux(t, l, HelmReleaseGVR, "org-acme", "wc1-gpu-a10g", "acme-clusters-wc1")
 	listing("acme-clusters-wc1", "org-acme_wc1-gpu-a10g_helm.toolkit.fluxcd.io_HelmRelease")(t, l)
 	_, err = svc.DeleteNodePool(asPerson(ctx), DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply})

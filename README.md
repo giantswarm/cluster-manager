@@ -182,6 +182,6 @@ as files into the repository that owns the cluster and open one pull request as 
   directory has no kustomization file, it adds a `.gitkeep` there, so that the path Flux builds stays in
   git. The checks of busy nodes and served models run first, as in apply. On a
   Kustomization that does not prune, `liveSteps` names `delete_node_pool` in mode apply after the merge,
-  which tears the serving layer down in order. Apply mode refuses to change or delete a release Flux still
+  which tears the serving layer down in order where that goes with the pool. Apply mode refuses to change or delete a release Flux still
   applies from git (the Kustomization's inventory lists it), or one whose Kustomization cannot confirm
   its labels, and removes what a merged removal left behind.
