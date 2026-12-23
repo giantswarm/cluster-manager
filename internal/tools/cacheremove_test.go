@@ -144,11 +144,20 @@ func TestRemoveModelCacheRefusedWhileMounted(t *testing.T) {
 	assert.True(t, after.Serving.Readiness.Cache.Enabled)
 }
 
-// TestHeldRefusalOfAPodWithoutAModel: a claim only a pod that serves no model
-// mounts is freed by that pod, not by stopping a model.
-func TestHeldRefusalOfAPodWithoutAModel(t *testing.T) {
-	err := heldRefusal("gazelle", []claimHold{{pods: []string{"model-serving/debug"}}})
-	require.ErrorContains(t, err, "is mounted by pod model-serving/debug:")
+// TestRemoveModelCacheHeldByAPodWithoutAModel: a claim only a pod that serves
+// no model mounts is freed by that pod, not by stopping a model.
+func TestRemoveModelCacheHeldByAPodWithoutAModel(t *testing.T) {
+	ctx := t.Context()
+	l, svc := gazelleWithSlice(t, "cache-claim-mounted.yaml")
+	pods := l.installation.Resource(detect.PodsGVR).Namespace("model-serving")
+	pod, err := pods.Get(ctx, "qwen3-8b-kserve-7c9d8-xnkd2", metav1.GetOptions{})
+	require.NoError(t, err)
+	pod.SetLabels(nil)
+	_, err = pods.Update(ctx, pod, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	_, err = svc.RemoveModelCache(ctx, removeCache("gazelle", "", false))
+	assertRefused(t, err, "model-serving/hf-cache is mounted by pod model-serving/qwen3-8b-kserve-7c9d8-xnkd2: a claim")
 	refused := refusedBlock(t, err)
 	assert.Empty(t, refused.Models)
 	assert.Equal(t, "Wait for the pods mounting the claim to finish, or remove them, and re-run: a claim a pod mounts is not deleted until the pod is gone.", refused.Hint)
