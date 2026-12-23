@@ -1305,13 +1305,10 @@ func TestDeleteNodePoolRefusesWhileAPredictorWaitsForANode(t *testing.T) {
 	assert.Equal(t, []string{"would-delete NodeClaim /wc1-gpu-a10g-k7m2p", "would-delete NodeClaim /wc1-gpu-a10g-q9x4z", "would-delete OCIRepository org-acme/wc1-gpu-a10g", "would-delete HelmRelease org-acme/wc1-gpu-a10g"}, objectNames(forced), "force judges no model; the pool's NodeClaims go first")
 }
 
-// TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool
-// (giantswarm/cluster-manager#450): the predictor runs on a node outside the
-// pool, so the pool is idle and no model waits, but the serving slice goes
-// with the cluster's last pool and takes the model down. Refused in both
-// modes and in a dry run; force removes it, and where the slice stays, for a
-// second pool or because its release carries another slice, nothing holds the
-// delete.
+// TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool: the serving slice
+// goes with the cluster's last pool and takes down every model, also one whose
+// predictor runs on a node outside the pool. Where the slice stays, no such
+// model holds the delete.
 func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 	ctx := t.Context()
 	const model = "LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct)"

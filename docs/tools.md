@@ -445,7 +445,7 @@ Refused unless force while a node of the pool is busy, a served model waits for 
     },
     "force": {
       "default": false,
-      "description": "Skip the busy-node and served-model checks; mode apply then evicts the pool's workloads and removes model-manager's models with the serving release",
+      "description": "Skip the busy-node and served-model checks; mode apply then evicts the pool's workloads, and a serving teardown removes model-manager's models",
       "type": "boolean"
     },
     "mode": {
