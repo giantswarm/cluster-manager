@@ -1339,13 +1339,13 @@ func (s *Service) nodesGuard(ctx context.Context, dyn dynamic.Interface, c *unst
 // goes with while an LLMInferenceService is left on the cluster, on whatever
 // node its predictor runs: without the slice's controller and backend it
 // stops being served.
-func guardServingTeardown(ctx context.Context, t target, pool string, idle []*poolNode) error {
+func guardServingTeardown(ctx context.Context, t target, release string, idle []*poolNode) error {
 	models, err := servedModelsGuard(ctx, t)
 	var refused *ErrRefused
 	if !errors.As(err, &refused) {
 		return err
 	}
-	refused.Reason = fmt.Sprintf("node pool %s is the last one on %s and model serving goes with it: %s", pool, t.Cluster, refused.Reason)
+	refused.Reason = fmt.Sprintf("node pool %s is the last one on %s and model serving goes with it: %s", release, t.Cluster, refused.Reason)
 	if len(models) > 0 {
 		refused.Refused = &Refused{Nodes: []string{}, Idle: nodeNames(idle), Models: models, Hint: refusedHint, ReadFrom: readFromCluster}
 	}

@@ -23,7 +23,8 @@ earlier. The answer then comes back with `partial: true`, the objects not reache
 
 The deletes take the same budget. In mode apply `delete_node_pool`'s last pool and
 `disable_model_serving` remove the serving slice in order, once no `LLMInferenceService` is left on
-the cluster or with `force`:
+the cluster or with `force`. A slice release that carries another slice stays.
+`disable_model_serving` keeps the operator and the pools:
 
 1. the llm-d controller's child release;
 2. its well-known `LLMInferenceServiceConfig`s once no controller runs on the cluster (its webhook

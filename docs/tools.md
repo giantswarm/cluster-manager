@@ -426,9 +426,9 @@ The first call removes its model backend registration, HelmRelease, OCIRepositor
 ## `delete_node_pool`
 
 ```text
-Delete a GPU node pool create_node_pool created, idle nodes first; with the cluster's last pool, its model serving too.
+Delete a GPU node pool create_node_pool created, idle nodes first; the last one takes an unshared serving release along.
 
-Refused unless force while a node of the pool is busy, a served model waits for one, or model serving goes with the pool while any LLMInferenceService is left: unload what it names first, model-manager's models with unload_model. Does not wait for the instances to terminate: list_node_pools shows them. With a pool that is not the last, the backend registration is re-written for the pools left. A re-run once the pool is gone names what it left; forced, removes its NodeClaims.
+Refused unless force while a node of the pool is busy, a served model waits for one, or model serving goes with the pool while any LLMInferenceService is left: unload what it names first, model-manager's models with unload_model. Does not wait for the instances to terminate: list_node_pools shows them. The backend registration is re-written for the pools left. A re-run once the pool is gone names what it left; forced, removes its NodeClaims.
 ```
 
 ```json

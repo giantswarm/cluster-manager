@@ -744,17 +744,25 @@ func (m ServedModel) String() string {
 
 // ServedModels lists the models served on the target — every
 // LLMInferenceService whatever its readiness: a predictor still Pending holds
-// its GPU node as a Ready one does — read as the caller; a target that does
-// not serve the API serves no model. A serving object of the classic path is
+// its GPU node as a Ready one does — read as the caller, in the CRD's storage
+// version where the target no longer serves LLMISVCGVR's; a target without the
+// CRD serves no model. A serving object of the classic path is
 // no model the platform serves (giantswarm/agent-platform#574) and is not
 // listed.
 func ServedModels(ctx context.Context, reader dynamic.Interface) ([]ServedModel, error) {
 	var out []ServedModel
 	items, err := reader.Resource(LLMISVCGVR).Namespace(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+	if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+		gvr, served, crdErr := ServedGVR(ctx, reader)
+		if crdErr != nil {
+			return nil, crdErr
+		}
+		if !served {
 			return nil, nil
 		}
+		items, err = reader.Resource(gvr).Namespace(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+	}
+	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", LLMISVCGVR.GroupResource(), err)
 	}
 	for i := range items.Items {
