@@ -1344,7 +1344,7 @@ func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 			Nodes:    []string{},
 			Idle:     []string{"wc1-gpu-a10g-node-1", "wc1-gpu-a10g-node-2"},
 			Models:   []string{byHand, model},
-			Hint:     refusedHint,
+			Hint:     "Stop serving the listed models and re-run delete_node_pool.",
 			ReadFrom: readFromCluster,
 		}, refusedBlock(t, err))
 	}

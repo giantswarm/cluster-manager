@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -112,9 +111,10 @@ func (s *Service) commitCreate(ctx context.Context, dyn dynamic.Interface, c *un
 
 // commitDelete opens delete_node_pool's removal pull request: the files of
 // every release the live removal would delete (removalTargets), the backend
-// document re-written or removed live. A pool that is not in the repository
+// document re-written or removed live. servingGoes says that the cluster's
+// model serving goes with the pool. A pool that is not in the repository
 // was landed in apply mode and is removed in apply mode.
-func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured, in DeleteNodePoolInput, targets []objectRef, backend *applyPlan, out *WriteResult, start time.Time, warmup time.Duration) error {
+func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured, in DeleteNodePoolInput, targets []objectRef, servingGoes bool, backend *applyPlan, out *WriteResult, start time.Time, warmup time.Duration) error {
 	loc, err := commitLocationFor(ctx, dyn, c)
 	if err != nil {
 		return err
@@ -206,7 +206,7 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 		res.LiveSteps = append(res.LiveSteps, fmt.Sprintf("Flux prunes Kustomization %s: the merge removes the releases from the installation as Flux deletes them, without delete_node_pool's ordered teardown of the serving layer", pc.loc.kustomization))
 	} else {
 		teardown := ""
-		if slices.Contains(targets, objectRef{HelmReleaseGVR, c.GetNamespace(), compose.SliceReleaseName(c.GetName())}) {
+		if servingGoes {
 			teardown = ", which tears the serving layer down in order and refuses while models are served unless force"
 		}
 		res.LiveSteps = append(res.LiveSteps, fmt.Sprintf("Flux does not prune Kustomization %s (spec.prune false): after the merge the releases stay on the installation — remove them with delete_node_pool {cluster: %s, name: %s, mode: apply}%s", pc.loc.kustomization, c.GetName(), in.Name, teardown))

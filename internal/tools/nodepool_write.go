@@ -111,6 +111,7 @@ const (
 // The hints of a refusal: what to expect once the pool is free.
 const (
 	refusedHint            = "Free the pool and re-run delete_node_pool: idle nodes do not hold it back."
+	refusedHintServing     = "Stop serving the listed models and re-run delete_node_pool."
 	refusedHintMachinePool = "Karpenter removes an empty node about 10 minutes after its last pod and the MachinePool's list follows minutes later; a served model has to be unloaded first. With the cluster readable as you, delete_node_pool removes idle nodes itself."
 )
 
@@ -995,7 +996,7 @@ func (s *Service) DeleteNodePool(ctx context.Context, in DeleteNodePoolInput) (*
 				return nil, err
 			}
 		}
-		if err := s.commitDelete(ctx, dyn, c, in, targets, backend, out, start, t.warmup); err != nil {
+		if err := s.commitDelete(ctx, dyn, c, in, targets, slice != nil, backend, out, start, t.warmup); err != nil {
 			return nil, err
 		}
 		logApplied(ctx, "delete_node_pool", out, start, t.warmup)
@@ -1350,7 +1351,7 @@ func guardServingTeardown(ctx context.Context, t target, release string, idle []
 	}
 	refused.Reason = fmt.Sprintf("deleting node pool %s also removes the model serving of %s: %s", release, t.Cluster, refused.Reason)
 	if len(modelDescriptions) > 0 {
-		refused.Refused = &Refused{Nodes: []string{}, Idle: nodeNames(idle), Models: modelDescriptions, Hint: refusedHint, ReadFrom: readFromCluster}
+		refused.Refused = &Refused{Nodes: []string{}, Idle: nodeNames(idle), Models: modelDescriptions, Hint: refusedHintServing, ReadFrom: readFromCluster}
 	}
 	return refused
 }
