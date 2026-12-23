@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giantswarm/gitops-commit/layout"
 	"github.com/giantswarm/gitops-commit/manifest"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
@@ -196,7 +197,7 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 		summary += ", the last one cluster-manager manages there"
 	}
 	operatorFile := pc.fileOf("HelmRelease", compose.OperatorReleaseName(c.GetName()))
-	if slices.ContainsFunc(plan.actions(), func(f CommitFile) bool { return f.Path == operatorFile }) {
+	if slices.ContainsFunc(plan.Files, func(f layout.File) bool { return f.Path == operatorFile && f.Action == layout.Remove }) {
 		summary += ", and the GPU operator"
 	}
 	if out.SliceKept != "" {
