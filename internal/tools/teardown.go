@@ -588,7 +588,7 @@ func healStrandedConfigs(ctx context.Context, t target, dryRun bool, out *WriteR
 		return nil
 	}
 	if detect.LLMISVCControllerRuns(ctx, t.Reader) {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("%d LLMInferenceServiceConfig(s) in %s on %s are terminating while an llmisvc controller runs (%s): models still referencing them hold them — unload those models, or wait for the controller to clear them; a slice release installed over a terminating config adopts and loses it", len(stranded), t.SliceNamespace, t.Cluster, strings.Join(detect.Names(stranded), ", ")))
+		out.Warnings = append(out.Warnings, fmt.Sprintf("%d LLMInferenceServiceConfig(s) in %s on %s are terminating while an llmisvc controller runs (%s): models still referencing them hold them — stop serving those models, or wait for the controller to clear them; a slice release installed over a terminating config adopts and loses it", len(stranded), t.SliceNamespace, t.Cluster, strings.Join(detect.Names(stranded), ", ")))
 		return nil
 	}
 	if !dryRun {

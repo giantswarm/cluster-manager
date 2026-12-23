@@ -127,7 +127,7 @@ func TestRemoveModelCache(t *testing.T) {
 // TestRemoveModelCacheRefusedWhileMounted: a claim a predictor pod mounts is
 // not removed — the delete would hang on its protection finalizer, and the
 // predictor reads its weights from it — and the refusal names the pod and the
-// served model to unload first, beside the structured refused{models, hint}
+// served model to stop serving first, beside the structured refused{models, hint}
 // block; nothing is written.
 func TestRemoveModelCacheRefusedWhileMounted(t *testing.T) {
 	ctx := context.Background()
@@ -137,7 +137,7 @@ func TestRemoveModelCacheRefusedWhileMounted(t *testing.T) {
 	var refused *ErrRefused
 	require.True(t, errors.As(err, &refused))
 	assert.Equal(t, []string{"LLMInferenceService model-serving/qwen3-8b"}, refused.Refused.Models)
-	assert.Equal(t, "Unload the served model(s) with model-manager's stop_serving_model and re-run: a claim a pod mounts is not deleted until the pod is gone.", refused.Refused.Hint)
+	assert.Equal(t, "Stop serving the model(s) with model-manager's stop_serving_model and re-run: a claim a pod mounts is not deleted until the pod is gone.", refused.Refused.Hint)
 	assert.Equal(t, readFromCluster, refused.Refused.ReadFrom)
 	after := gazelleCluster(t, svc)
 	require.Len(t, after.Serving.Readiness.CacheClaims, 1, "nothing was written")

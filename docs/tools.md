@@ -229,7 +229,7 @@ The first call removes its model backend registration, HelmRelease, OCIRepositor
 ```text
 Delete a GPU node pool create_node_pool created, idle nodes first; with the cluster's last pool, its model serving too.
 
-Refused while a node of the pool is busy unless force, naming each busy node and the models to unload first with model-manager's stop_serving_model, and while a served model waits for a node of this pool. Does not wait for the instances to terminate: list_node_pools shows them. With a pool that is not the last, the backend registration is re-written for the pools left. A re-run once the pool is gone names what it left; forced, removes its NodeClaims.
+Refused while a node of the pool is busy unless force, naming each busy node and the models to stop serving first with model-manager's stop_serving_model, and while a served model waits for a node of this pool. Does not wait for the instances to terminate: list_node_pools shows them. With a pool that is not the last, the backend registration is re-written for the pools left. A re-run once the pool is gone names what it left; forced, removes its NodeClaims.
 ```
 
 ```json
@@ -452,7 +452,7 @@ Each with its state (active, deprecated, wip, preview), Kubernetes version, clus
 ```text
 Remove a cluster's model cache: its hf-cache* storage claims, billed every month they exist, even with no pool left.
 
-Where cluster-manager's serving slice mounts the cache, it is switched to serve without it first; every predictor then downloads its weights at each start. Refused while a pod mounts a claim to be removed (the refusal names the models to unload with model-manager's stop_serving_model), when the cluster cannot be read as you, and where someone else provides serving.
+Where cluster-manager's serving slice mounts the cache, it is switched to serve without it first; every predictor then downloads its weights at each start. Refused while a pod mounts a claim to be removed (the refusal names the models to stop serving with model-manager's stop_serving_model), when the cluster cannot be read as you, and where someone else provides serving.
 ```
 
 ```json
