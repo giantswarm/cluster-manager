@@ -200,9 +200,9 @@ func eventWhen(ev *unstructured.Unstructured) string {
 // be stranded, the slice and the backend gone from under it with the
 // cluster's last pool —, and while whether one does cannot be told. The
 // refusal names the waiting models and the idle nodes that go with the pool
-// once they are unloaded.
+// once those are removed.
 func (s *Service) waitingGuard(ctx context.Context, t target, pool string, last bool, idle []*poolNode) error {
-	const rerun = "unload them first (model-manager's unload_model) and re-run, or pass force to delete the pool regardless"
+	const rerun = "stop serving them first (model-manager's stop_serving_model) and re-run, or pass force to delete the pool regardless"
 	models, err := detect.ServedModels(ctx, t.Reader)
 	if err != nil {
 		return &ErrRefused{Reason: fmt.Sprintf("node pool %s runs no busy node on %s, but whether a served model waits for one cannot be told (%v): a predictor Pending for a node of the pool would be stranded by the delete — re-run once you may list the cluster's inference services, or pass force to delete the pool regardless", pool, t.Cluster, err)}
@@ -222,7 +222,7 @@ func (s *Service) waitingGuard(ctx context.Context, t target, pool string, last 
 	}
 	reason := fmt.Sprintf("node pool %s runs no busy node on %s, but %d served model(s) wait for a node of the pool: %s — removing the pool strands them (with the cluster's last pool the serving slice, its controller and the backend go too; force removes the platform's served models with them, finalizer and all) — %s", pool, t.Cluster, len(waiting), strings.Join(details, "; "), rerun)
 	if len(idle) > 0 {
-		reason += fmt.Sprintf("; %d idle node(s) (%s) go with the pool once the models are unloaded", len(idle), strings.Join(nodeNames(idle), ", "))
+		reason += fmt.Sprintf("; %d idle node(s) (%s) go with the pool once those models are no longer served", len(idle), strings.Join(nodeNames(idle), ", "))
 	}
 	all := make([]string, 0, len(models))
 	for _, m := range models {

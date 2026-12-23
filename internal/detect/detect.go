@@ -356,8 +356,8 @@ func Serving(ctx context.Context, t Target) Component {
 // serving presets, the models Gateway's readiness — Programmed, its models
 // listener's Programmed and ResolvedRefs, the listener Certificate's Ready —
 // and the llmisvc admission webhook's: its Service's ready endpoints and its
-// CA bundle, what a load_model needs to pass admission. Each is named in the
-// evidence while it holds the layer back. The backend registration is the
+// CA bundle, what a new LLMInferenceService needs to pass admission. Each is
+// named in the evidence while it holds the layer back. The backend registration is the
 // caller's to fill in (it lives in model-manager's namespace on the
 // installation).
 func ServingState(ctx context.Context, t Target) (Component, ServingReadiness) {
@@ -693,9 +693,8 @@ func isLLMISVCRelease(hr *unstructured.Unstructured) bool {
 	return hr.GetName() == LLMISVCChart || hr.GetLabels()[compose.LabelChartName] == LLMISVCChart || chart == LLMISVCChart || ref == LLMISVCChart
 }
 
-// ServedModel is one model served on a target: the serving object and the
-// model it serves, as model-manager names it (its unload_model takes the
-// object's name or the model's id).
+// ServedModel is an LLMInferenceService on a target, whatever its readiness,
+// and the ID of its model, when it names one.
 type ServedModel struct {
 	Kind      string
 	Namespace string

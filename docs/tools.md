@@ -428,7 +428,7 @@ The first call removes its model backend registration, HelmRelease, OCIRepositor
 ```text
 Delete a GPU node pool create_node_pool created; the last one also removes cluster-manager's unshared serving release.
 
-Refused unless force while a node of the pool is busy, a served model waits for one, or model serving goes with the pool while any LLMInferenceService is left: unload what it names first, model-manager's models with unload_model. Does not wait for the instances to go: list_node_pools shows them. While pools are left, an existing backend registration is re-written for them. A re-run once the pool is gone names what it left; forced, removes its NodeClaims.
+Refused unless force while a node of the pool is busy, a served model waits for one, or model serving goes with the pool while any LLMInferenceService is left: stop serving what it names first, model-manager's models with stop_serving_model. Does not wait for the instances to go: list_node_pools shows them. While pools are left, an existing backend registration is re-written for them. A re-run once the pool is gone names what it left; forced, removes its NodeClaims.
 ```
 
 ```json
@@ -902,7 +902,7 @@ Each with its state (active, deprecated, wip, preview), Kubernetes version, clus
 ```text
 Remove a cluster's model cache: its hf-cache* storage claims, billed every month they exist, even with no pool left.
 
-Where cluster-manager's serving slice mounts the cache, it is switched to serve without it first; every predictor then downloads its weights at each start. Refused while a pod mounts a claim to be removed (the refusal names the models to unload with model-manager's unload_model), when the cluster cannot be read as you, and where someone else provides serving.
+Where cluster-manager's serving slice mounts the cache, it is switched to serve without it first; every predictor then downloads its weights at each start. Refused while a pod mounts a claim to be removed (the refusal names the pods and any models they serve: stop those with model-manager's stop_serving_model), when the cluster cannot be read as you, and where someone else provides serving.
 ```
 
 ```json

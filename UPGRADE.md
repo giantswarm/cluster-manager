@@ -7,6 +7,12 @@ A section is headed with the version that ships it (`## 0.40.0 — <title>`).
 A pull request that adds notes heads them `## Next — <title>`; the release
 renames each `Next` to its version.
 
+## Next — `stop_serving_model` in refusals
+
+Where served models hold back `delete_node_pool`, `disable_model_serving` or
+`remove_model_cache`, the refusal names model-manager's `stop_serving_model`, which model-manager has since
+2.1.0. Where you pin the two charts yourself, upgrade model-manager first.
+
 ## Next — chart values on mcp-oauth's layout
 
 The chart takes mcp-oauth's value layout for MCP servers
