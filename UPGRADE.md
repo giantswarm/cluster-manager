@@ -9,8 +9,8 @@ renames each `Next` to its version.
 
 ## Next — `stop_serving_model` in refusals
 
-A refused `delete_node_pool`, `disable_model_serving` or `remove_model_cache`
-names model-manager's `stop_serving_model`, which model-manager has since
+Where served models hold back `delete_node_pool`, `disable_model_serving` or
+`remove_model_cache`, the refusal names model-manager's `stop_serving_model`, which model-manager has since
 2.1.0. Where you pin the two charts yourself, upgrade model-manager first.
 
 ## Next — chart values on mcp-oauth's layout
