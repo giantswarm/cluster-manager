@@ -1376,7 +1376,7 @@ func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 	require.NoError(t, err, "a release that carries another slice stays, and the model with it")
 	assert.Equal(t, "org-acme/wc1-agent-platform", shared.SliceKept)
 	require.Len(t, fake.PullRequests(), 1)
-	assert.Contains(t, fake.PullRequests()[0].Body, "its last pool. HelmRelease `org-acme/wc1-agent-platform` carries another slice and stays.")
+	assert.Contains(t, fake.PullRequests()[0].Body, "the last one cluster-manager manages there. HelmRelease `org-acme/wc1-agent-platform` carries another slice and stays.")
 }
 
 // TestDeleteNodePoolIgnoresAnotherPoolsWaitingModel

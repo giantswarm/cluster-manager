@@ -191,7 +191,7 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 	}
 	summary := fmt.Sprintf("Removes the GPU node pool `%s` from the cluster `%s/%s`", in.Name, c.GetNamespace(), c.GetName())
 	if out.LastPool {
-		summary += ", its last pool"
+		summary += ", the last one cluster-manager manages there"
 	}
 	if out.SliceKept != "" {
 		summary += fmt.Sprintf(". HelmRelease `%s` carries another slice and stays", out.SliceKept)
