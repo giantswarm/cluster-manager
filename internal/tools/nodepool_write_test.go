@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/giantswarm/gitops-commit/layout"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -1312,7 +1313,21 @@ func TestDeleteNodePoolRefusesWhileAPredictorWaitsForANode(t *testing.T) {
 func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 	ctx := t.Context()
 	const model = "LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct)"
-	l, fake := commitLab(t, map[string][]byte{commitDir + "/wc1-gpu-a10g.yaml": []byte("kind: HelmRelease\n")})
+	const sliceFile = commitDir + "/wc1-agent-platform.yaml"
+	l, fake := commitLab(t, map[string][]byte{
+		commitDir + "/wc1-gpu-a10g.yaml":     []byte("kind: HelmRelease\n"),
+		commitDir + "/wc1-gpu-operator.yaml": []byte("kind: HelmRelease\n"),
+		sliceFile:                            []byte("kind: HelmRelease\n"),
+	})
+	removed := func(out *WriteResult) []string {
+		var paths []string
+		for _, f := range out.Commit.Files {
+			if f.Action == string(layout.Remove) {
+				paths = append(paths, f.Path)
+			}
+		}
+		return paths
+	}
 	servingLabOf(t, l.target(t, wc1APIServer, "wc1-waiting.yaml").finalizing(t, wc1APIServer))
 	svc := l.service(Config{Installation: "gazelle"}, withFake(fake))
 	pods := l.targets[wc1APIServer].Resource(detect.PodsGVR).Namespace("model-serving")
@@ -1378,12 +1393,14 @@ func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 	_, err = releases.Update(ctx, slice, metav1.UpdateOptions{})
 	require.NoError(t, err)
 	shared, err := svc.DeleteNodePool(asPerson(ctx), DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeCommit})
-	require.NoError(t, err, "a release that carries another slice stays, and the model with it")
+	require.NoError(t, err, "a release that carries another slice stays")
 	assert.Equal(t, "org-acme/wc1-agent-platform", shared.SliceKept)
+	assert.Contains(t, removed(shared), commitDir+"/wc1-gpu-operator.yaml")
+	assert.NotContains(t, removed(shared), sliceFile)
 	const teardown = "tears the serving layer down in order and refuses while models are served"
 	assert.NotContains(t, strings.Join(shared.Commit.LiveSteps, "\n"), teardown)
 	require.Len(t, fake.PullRequests(), 1)
-	assert.Contains(t, fake.PullRequests()[0].Body, "the last one cluster-manager manages there. HelmRelease `org-acme/wc1-agent-platform` carries another slice and stays.")
+	assert.Contains(t, fake.PullRequests()[0].Body, "the last one cluster-manager manages there, and the GPU operator. HelmRelease `org-acme/wc1-agent-platform` carries another slice and stays.")
 
 	slice, err = releases.Get(ctx, "wc1-agent-platform", metav1.GetOptions{})
 	require.NoError(t, err)
@@ -1392,6 +1409,7 @@ func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 	require.NoError(t, err)
 	goes, err := svc.DeleteNodePool(asPerson(ctx), DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeCommit, Force: true, DryRun: true})
 	require.NoError(t, err)
+	assert.Contains(t, removed(goes), sliceFile)
 	assert.Contains(t, strings.Join(goes.Commit.LiveSteps, "\n"), teardown)
 
 	labelFlux(t, l, HelmReleaseGVR, "org-acme", "wc1-gpu-a10g", "acme-clusters-wc1")

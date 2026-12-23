@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -193,6 +194,10 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 	summary := fmt.Sprintf("Removes the GPU node pool `%s` from the cluster `%s/%s`", in.Name, c.GetNamespace(), c.GetName())
 	if out.LastPool {
 		summary += ", the last one cluster-manager manages there"
+	}
+	operatorFile := pc.fileOf("HelmRelease", compose.OperatorReleaseName(c.GetName()))
+	if slices.ContainsFunc(plan.actions(), func(f CommitFile) bool { return f.Path == operatorFile }) {
+		summary += ", and the GPU operator"
 	}
 	if out.SliceKept != "" {
 		summary += fmt.Sprintf(". HelmRelease `%s` carries another slice and stays", out.SliceKept)
