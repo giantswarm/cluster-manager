@@ -204,7 +204,7 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 	if pc.loc.prune {
 		res.LiveSteps = append(res.LiveSteps, fmt.Sprintf("Flux prunes Kustomization %s: the merge removes the releases from the installation as Flux deletes them, without delete_node_pool's ordered teardown of the serving layer", pc.loc.kustomization))
 	} else {
-		res.LiveSteps = append(res.LiveSteps, fmt.Sprintf("Flux does not prune Kustomization %s (spec.prune false): after the merge the releases stay on the installation — remove them with delete_node_pool {cluster: %s, name: %s, mode: apply}, which tears the serving layer down in order", pc.loc.kustomization, c.GetName(), in.Name))
+		res.LiveSteps = append(res.LiveSteps, fmt.Sprintf("Flux does not prune Kustomization %s (spec.prune false): after the merge the releases stay on the installation — remove them with delete_node_pool {cluster: %s, name: %s, mode: apply}, which tears the serving layer down in order and refuses while models are served unless force", pc.loc.kustomization, c.GetName(), in.Name))
 	}
 	out.Commit = res
 	out.NextStep = pc.nextStep(plan, res, in.DryRun, "the removal")
