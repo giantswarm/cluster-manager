@@ -21,8 +21,9 @@ answer, the connection a call after a start opens cold), or the request's own de
 earlier. The answer then comes back with `partial: true`, the objects not reached as `pending` and
 `nextStep` naming the re-run, which writes them first.
 
-The deletes take the same budget: `delete_node_pool`'s last pool and `disable_model_serving`
-remove the serving slice in order:
+The deletes take the same budget. In mode apply `delete_node_pool`'s last pool and
+`disable_model_serving` remove the serving slice in order, once no `LLMInferenceService` is left on
+the cluster or with `force`:
 
 1. the llm-d controller's child release;
 2. its well-known `LLMInferenceServiceConfig`s once no controller runs on the cluster (its webhook

@@ -113,7 +113,7 @@ func (s *Service) commitCreate(ctx context.Context, dyn dynamic.Interface, c *un
 // every release the live removal would delete (removalTargets), the backend
 // document re-written or removed live. A pool that is not in the repository
 // was landed in apply mode and is removed in apply mode.
-func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured, in DeleteNodePoolInput, targets []objectRef, backend *applyPlan, servingGoes bool, out *WriteResult, start time.Time, warmup time.Duration) error {
+func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *unstructured.Unstructured, in DeleteNodePoolInput, targets []objectRef, backend *applyPlan, out *WriteResult, start time.Time, warmup time.Duration) error {
 	loc, err := commitLocationFor(ctx, dyn, c)
 	if err != nil {
 		return err
@@ -190,13 +190,11 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 		}
 	}
 	summary := fmt.Sprintf("Removes the GPU node pool `%s` from the cluster `%s/%s`", in.Name, c.GetNamespace(), c.GetName())
-	switch {
-	case servingGoes:
-		summary += ", its last pool: the GPU operator and the serving layer cluster-manager composed go with it"
-	case out.SliceKept != "":
-		summary += fmt.Sprintf(", its last pool: the GPU operator goes with it, and the serving layer stays, since HelmRelease `%s` carries another slice", out.SliceKept)
-	case out.LastPool:
-		summary += ", its last pool: the GPU operator cluster-manager composed goes with it"
+	if out.LastPool {
+		summary += ", its last pool"
+	}
+	if out.SliceKept != "" {
+		summary += fmt.Sprintf(". HelmRelease `%s` carries another slice and stays", out.SliceKept)
 	}
 	title := fmt.Sprintf("feat(%s): remove GPU node pool %s", c.GetName(), in.Name)
 	res, err := plan.open(ctx, pc.gh, "cluster-manager/remove-"+release, title, pc.body(summary, "delete_node_pool", plan, nil), in.DryRun)

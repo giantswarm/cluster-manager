@@ -109,7 +109,7 @@ const (
 
 // The hints of a refusal: what to expect after unloading.
 const (
-	refusedHint            = "Unload the served model(s) and re-run: delete_node_pool removes the pool's idle nodes itself."
+	refusedHint            = "Unload the served model(s) and re-run delete_node_pool: idle nodes do not hold it back."
 	refusedHintMachinePool = "Karpenter removes an empty node about 10 minutes after its last pod and the MachinePool's list follows minutes later; a served model has to be unloaded first. With the cluster readable as you, delete_node_pool removes idle nodes itself."
 )
 
@@ -987,7 +987,7 @@ func (s *Service) DeleteNodePool(ctx context.Context, in DeleteNodePoolInput) (*
 				return nil, err
 			}
 		}
-		if err := s.commitDelete(ctx, dyn, c, in, targets, backend, slice != nil, out, start, t.warmup); err != nil {
+		if err := s.commitDelete(ctx, dyn, c, in, targets, backend, out, start, t.warmup); err != nil {
 			return nil, err
 		}
 		logApplied(ctx, "delete_node_pool", out, start, t.warmup)

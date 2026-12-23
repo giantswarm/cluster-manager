@@ -1326,6 +1326,8 @@ func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 	_, err = pods.Update(ctx, pod, metav1.UpdateOptions{})
 	require.NoError(t, err)
 
+	backends := backendDocuments(t, l)
+	require.NotEmpty(t, backends)
 	for _, in := range []DeleteNodePoolInput{
 		{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply},
 		{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply, DryRun: true},
@@ -1343,6 +1345,7 @@ func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 	}
 	assert.Len(t, poolClaims(t, l, "wc1-gpu-a10g"), 2, "nothing was written")
 	assert.Empty(t, fake.PullRequests())
+	assert.Equal(t, backends, backendDocuments(t, l))
 	_, err = l.targets[wc1APIServer].Resource(detect.LLMISVCGVR).Namespace("model-serving").Get(ctx, "llama-3-8b", metav1.GetOptions{})
 	require.NoError(t, err, "still served")
 
@@ -1373,7 +1376,7 @@ func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 	require.NoError(t, err, "a release that carries another slice stays, and the model with it")
 	assert.Equal(t, "org-acme/wc1-agent-platform", shared.SliceKept)
 	require.Len(t, fake.PullRequests(), 1)
-	assert.Contains(t, fake.PullRequests()[0].Body, "the serving layer stays, since HelmRelease `org-acme/wc1-agent-platform` carries another slice")
+	assert.Contains(t, fake.PullRequests()[0].Body, "its last pool. HelmRelease `org-acme/wc1-agent-platform` carries another slice and stays.")
 }
 
 // TestDeleteNodePoolIgnoresAnotherPoolsWaitingModel
