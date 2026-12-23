@@ -30,7 +30,7 @@ the cluster, or with `force`. `delete_node_pool` keeps a slice release that carr
    denies every delete of them while it does, and nothing clears their finalizer once it is gone,
    so cluster-manager removes them, finalizer and all);
 3. the configs' child release (a child whose uninstall failed before is asked to retry now);
-4. the backend registration and the slice release, with `delete_node_pool` the operator too;
+4. with `delete_node_pool` the GPU operator, then the backend registration, then the slice release;
 5. with `delete_node_pool`, the pool's own objects last, its HelmRelease the very last, so the re-run finds the pool and
    continues where the teardown stands.
 

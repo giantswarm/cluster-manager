@@ -898,7 +898,9 @@ func backendTargetName(t compose.BackendTarget) string {
 
 // DeleteNodePool removes what create_node_pool created. It refuses while a
 // node of the pool is busy unless forced — the refusal names the nodes, what
-// holds them and the models served on the cluster (nodesGuard) — and removes
+// holds them and the models served on the cluster (nodesGuard) —, or while
+// any model is served and the serving goes with the pool
+// (guardServingTeardown), and removes
 // the pool's idle nodes itself, through their NodeClaims on the cluster,
 // before anything else (giantswarm/cluster-manager#49); forced, every node of
 // the pool goes so, first and once more at the end for one Karpenter
