@@ -147,8 +147,8 @@ func TestListClustersModelsGateway(t *testing.T) {
 // Serving is not ready before the llmisvc admission webhook serves
 // (giantswarm/cluster-manager#166): the controller's release reads Ready and
 // its Deployment counts an available replica while the webhook Service has no
-// ready endpoint or the CA bundle is not injected, and a load_model in that
-// window fails admission with "failed calling webhook". The webhook is named
+// ready endpoint or the CA bundle is not injected, and creating an
+// LLMInferenceService in that window fails with "failed calling webhook". The webhook is named
 // in the evidence until its Service has a ready endpoint and every
 // configuration carries its bundle.
 func TestListClustersLLMISVCWebhook(t *testing.T) {
@@ -245,9 +245,8 @@ func TestListClustersLLMISVCWebhook(t *testing.T) {
 
 // The slice's meta release reports Ready once its own manifests — the
 // children's HelmReleases — are applied, about 30 s before the children have
-// installed, kserve-llmisvc-resources last (giantswarm/cluster-manager#177):
-// a caller reading the slice from the parent alone concluded it was ready
-// while a child still installed, and a load_model in that window failed.
+// installed, kserve-llmisvc-resources last (giantswarm/cluster-manager#177),
+// so the parent alone does not tell that serving is ready.
 // serving.readiness.release is ready only once every child is, naming the
 // pending child with its condition until then; the parent's own condition
 // stands while it is not Ready itself.

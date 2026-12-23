@@ -28,7 +28,7 @@ import (
 // claim under the class's Delete reclaim policy, a Retain volume is a
 // warning. Refused while a pod mounts a claim to be removed: the delete
 // would hang on the claim's protection finalizer until the pod is gone, and
-// the served models are what to unload first.
+// the served models are what to stop serving first.
 
 // RemoveModelCacheInput is remove_model_cache's input.
 type RemoveModelCacheInput struct {
@@ -227,7 +227,7 @@ func claimsMounted(pod *unstructured.Unstructured) []string {
 }
 
 // heldRefusal refuses the removal while a pod mounts a claim, naming the
-// claims, the pods and the served models to unload first — beside the text
+// claims, the pods and the served models to stop serving first — beside the text
 // the structured refused{models, hint} block the portal renders.
 func heldRefusal(cluster string, held []claimHold) error {
 	var parts, models []string
@@ -242,7 +242,7 @@ func heldRefusal(cluster string, held []claimHold) error {
 		}
 	}
 	slices.Sort(models)
-	hint := "Unload the served model(s) with model-manager's unload_model and re-run: a claim a pod mounts is not deleted until the pod is gone."
+	hint := "Stop serving the model(s) with model-manager's stop_serving_model and re-run: a claim a pod mounts is not deleted until the pod is gone."
 	if len(models) == 0 {
 		hint = "Wait for the pods mounting the claim to finish, or remove them, and re-run: a claim a pod mounts is not deleted until the pod is gone."
 	}

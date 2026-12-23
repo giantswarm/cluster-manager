@@ -301,19 +301,19 @@ func TestDeleteNodePool(t *testing.T) {
 
 	lab.target(t, wc1APIServer, "wc1-serving.yaml")
 	_, err := svc.DeleteNodePool(ctx, del)
-	assertRefused(t, err, "node pool wc1-gpu-a10g still runs 1 busy node(s) on wc1: node wc1-gpu-a10g-node-1 runs model-serving/llama-3-8b-kserve-6649fb66c8-dllt7 (1 GPU), serving 1 model(s) on wc1: LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct) — unload them first (model-manager's unload_model, or the cluster's Serving group) and re-run once the pool is empty, or pass force to delete the pool with its nodes and the models on them; 1 idle node(s) (wc1-gpu-a10g-node-2) go with the pool once the busy ones are free")
+	assertRefused(t, err, "node pool wc1-gpu-a10g still runs 1 busy node(s) on wc1: node wc1-gpu-a10g-node-1 runs model-serving/llama-3-8b-kserve-6649fb66c8-dllt7 (1 GPU), serving 1 model(s) on wc1: LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct) — stop serving them first (model-manager's stop_serving_model, or the cluster's Serving group) and re-run once the pool is empty, or pass force to delete the pool with its nodes and the models on them; 1 idle node(s) (wc1-gpu-a10g-node-2) go with the pool once the busy ones are free")
 	assert.Equal(t, &Refused{
 		Nodes:    []string{"wc1-gpu-a10g-node-1"},
 		Idle:     []string{"wc1-gpu-a10g-node-2"},
 		Models:   []string{"LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct)"},
-		Hint:     refusedHint,
+		Hint:     "Free the pool and re-run: delete_node_pool removes its idle nodes itself and completes the teardown in one call.",
 		ReadFrom: readFromCluster,
 	}, refusedBlock(t, err), "the structured refusal beside the text (giantswarm/cluster-manager#41): the DaemonSet's, the finished and the preemptible pod hold nothing")
 
 	lab.unreachable(wc1APIServer)
 	_, err = svc.DeleteNodePool(ctx, del)
 	assertRefused(t, err, "node pool wc1-gpu-a10g still runs 2 node(s) as its MachinePool lists them (aws:///eu-west-1a/i-0a1b2c3d4e5f60001, aws:///eu-west-1b/i-0a1b2c3d4e5f60002) — cluster wc1 not readable as you through "+wc1APIServer+": connection refused, so the MachinePool's provider IDs decide, a list that lags a terminated instance by minutes; whether models are served on wc1 cannot be told (cluster wc1 not readable as you through "+wc1APIServer+": connection refused) — check the cluster's Serving group")
-	assert.Equal(t, &Refused{Nodes: []string{"aws:///eu-west-1a/i-0a1b2c3d4e5f60001", "aws:///eu-west-1b/i-0a1b2c3d4e5f60002"}, Models: []string{}, Hint: refusedHintMachinePool, ReadFrom: readFromMachinePool}, refusedBlock(t, err))
+	assert.Equal(t, &Refused{Nodes: []string{"aws:///eu-west-1a/i-0a1b2c3d4e5f60001", "aws:///eu-west-1b/i-0a1b2c3d4e5f60002"}, Models: []string{}, Hint: "Karpenter removes an empty node about 10 minutes after its last pod and the MachinePool's list follows minutes later. With the cluster readable as you, delete_node_pool removes idle nodes itself.", ReadFrom: readFromMachinePool}, refusedBlock(t, err))
 
 	lab.target(t, wc1APIServer, "wc1-serving.yaml")
 	forced, err := svc.DeleteNodePool(ctx, DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply, Force: true, DryRun: true})
@@ -1273,7 +1273,7 @@ func TestDeleteNodePoolRefusesWhileAPredictorWaitsForANode(t *testing.T) {
 	svc := lab.service(Config{Installation: "gazelle"})
 
 	_, err := svc.DeleteNodePool(ctx, del)
-	assertRefused(t, err, "node pool wc1-gpu-a10g runs no busy node on wc1, but 1 served model(s) wait for a node of the pool: LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct): pod model-serving/llama-3-8b-kserve-6649fb66c8-xnkd2 Pending on no node — removing the pool strands them (with the cluster's last pool the serving slice, its controller and the backend go too; force removes the platform's served models with them, finalizer and all) — unload them first (model-manager's unload_model) and re-run, or pass force to delete the pool regardless; 2 idle node(s) (wc1-gpu-a10g-node-1, wc1-gpu-a10g-node-2) go with the pool once the models are unloaded")
+	assertRefused(t, err, "node pool wc1-gpu-a10g runs no busy node on wc1, but 1 served model(s) wait for a node of the pool: LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct): pod model-serving/llama-3-8b-kserve-6649fb66c8-xnkd2 Pending on no node — removing the pool strands them (with the cluster's last pool the serving slice, its controller and the backend go too; force removes the platform's served models with them, finalizer and all) — stop serving them first (model-manager's stop_serving_model) and re-run, or pass force to delete the pool regardless; 2 idle node(s) (wc1-gpu-a10g-node-1, wc1-gpu-a10g-node-2) go with the pool once those models are no longer served")
 	assert.Equal(t, &Refused{
 		Nodes:       []string{},
 		Idle:        []string{"wc1-gpu-a10g-node-1", "wc1-gpu-a10g-node-2"},

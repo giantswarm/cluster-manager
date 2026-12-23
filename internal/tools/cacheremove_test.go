@@ -127,7 +127,7 @@ func TestRemoveModelCache(t *testing.T) {
 // TestRemoveModelCacheRefusedWhileMounted: a claim a predictor pod mounts is
 // not removed — the delete would hang on its protection finalizer, and the
 // predictor reads its weights from it — and the refusal names the pod and the
-// served model to unload first, beside the structured refused{models, hint}
+// served model to stop serving first, beside the structured refused{models, hint}
 // block; nothing is written.
 func TestRemoveModelCacheRefusedWhileMounted(t *testing.T) {
 	ctx := context.Background()
@@ -137,11 +137,30 @@ func TestRemoveModelCacheRefusedWhileMounted(t *testing.T) {
 	var refused *ErrRefused
 	require.True(t, errors.As(err, &refused))
 	assert.Equal(t, []string{"LLMInferenceService model-serving/qwen3-8b"}, refused.Refused.Models)
-	assert.Equal(t, "Unload the served model(s) with model-manager's unload_model and re-run: a claim a pod mounts is not deleted until the pod is gone.", refused.Refused.Hint)
+	assert.Equal(t, "Stop serving the model(s) with model-manager's stop_serving_model and re-run: a claim a pod mounts is not deleted until the pod is gone.", refused.Refused.Hint)
 	assert.Equal(t, readFromCluster, refused.Refused.ReadFrom)
 	after := gazelleCluster(t, svc)
 	require.Len(t, after.Serving.Readiness.CacheClaims, 1, "nothing was written")
 	assert.True(t, after.Serving.Readiness.Cache.Enabled)
+}
+
+// TestRemoveModelCacheHeldByAPodWithoutAModel: a claim only a pod that serves
+// no model mounts is freed by that pod, not by stopping a model.
+func TestRemoveModelCacheHeldByAPodWithoutAModel(t *testing.T) {
+	ctx := t.Context()
+	l, svc := gazelleWithSlice(t, "cache-claim-mounted.yaml")
+	pods := l.installation.Resource(detect.PodsGVR).Namespace("model-serving")
+	pod, err := pods.Get(ctx, "qwen3-8b-kserve-7c9d8-xnkd2", metav1.GetOptions{})
+	require.NoError(t, err)
+	pod.SetLabels(nil)
+	_, err = pods.Update(ctx, pod, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	_, err = svc.RemoveModelCache(ctx, removeCache("gazelle", "", false))
+	assertRefused(t, err, "model-serving/hf-cache is mounted by pod model-serving/qwen3-8b-kserve-7c9d8-xnkd2: a claim")
+	refused := refusedBlock(t, err)
+	assert.Empty(t, refused.Models)
+	assert.Equal(t, "Wait for the pods mounting the claim to finish, or remove them, and re-run: a claim a pod mounts is not deleted until the pod is gone.", refused.Hint)
 }
 
 // TestRemoveModelCacheDuringSliceTeardown (giantswarm/cluster-manager#143):

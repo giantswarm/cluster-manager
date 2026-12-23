@@ -107,10 +107,10 @@ const (
 	readFromMachinePool = "machinePool"
 )
 
-// The hints of a refusal: what to expect after unloading.
+// The hints of a refusal: what frees the pool, and what to expect then.
 const (
-	refusedHint            = "Unload the served model(s) and re-run: delete_node_pool removes the pool's idle nodes itself and completes the teardown in one call."
-	refusedHintMachinePool = "Karpenter removes an empty node about 10 minutes after its last pod and the MachinePool's list follows minutes later; a served model has to be unloaded first. With the cluster readable as you, delete_node_pool removes idle nodes itself."
+	refusedHint            = "Free the pool and re-run: delete_node_pool removes its idle nodes itself and completes the teardown in one call."
+	refusedHintMachinePool = "Karpenter removes an empty node about 10 minutes after its last pod and the MachinePool's list follows minutes later. With the cluster readable as you, delete_node_pool removes idle nodes itself."
 )
 
 func (e *ErrRefused) Error() string { return e.Reason }
@@ -1374,7 +1374,7 @@ func joinOrUnknown(names []string) string {
 }
 
 // servedModelsClause is the nodes guard's second half: the models served on
-// the cluster, named for unloading (a GPU pool's nodes carry their
+// the cluster, named to stop them (a GPU pool's nodes carry their
 // predictors); that none is, so something else holds the nodes — named
 // before when the nodes were read live, else unknown —; or why they cannot
 // be told — each with the fix.
@@ -1397,7 +1397,7 @@ func servedModelsClause(ctx context.Context, t target, live bool) (string, []str
 	case len(models) == 0:
 		return fmt.Sprintf(" and %s serves no model: nothing of the platform's serving holds them — something else is scheduled there, or Karpenter has not consolidated the empty node yet — %s", t.Cluster, rerun), names
 	}
-	return fmt.Sprintf(", serving %d model(s) on %s: %s — unload them first (model-manager's unload_model, or the cluster's Serving group) and %s and the models on them", len(models), t.Cluster, joinModels(models), rerun), names
+	return fmt.Sprintf(", serving %d model(s) on %s: %s — stop serving them first (model-manager's stop_serving_model, or the cluster's Serving group) and %s and the models on them", len(models), t.Cluster, joinModels(models), rerun), names
 }
 
 // clusterFacts reads what the pool release needs: the pins from the

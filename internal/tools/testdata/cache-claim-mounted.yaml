@@ -2,7 +2,7 @@
 # model-manager serves in the serving namespace, its predictor pod mounting
 # the claim of cache-claim.yaml. remove_model_cache is refused while the pod
 # is there — the claim's protection finalizer holds a mounted claim, and the
-# predictor reads its weights from it — naming the model to unload first.
+# predictor reads its weights from it — naming the model to stop serving first.
 ---
 apiVersion: serving.kserve.io/v1alpha1
 kind: LLMInferenceService
