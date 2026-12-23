@@ -109,7 +109,7 @@ const (
 
 // The hints of a refusal: what to expect after unloading.
 const (
-	refusedHint            = "Unload the served model(s) and re-run: delete_node_pool removes the pool's idle nodes itself and completes the teardown in one call."
+	refusedHint            = "Unload the served model(s) and re-run: delete_node_pool removes the pool's idle nodes itself."
 	refusedHintMachinePool = "Karpenter removes an empty node about 10 minutes after its last pod and the MachinePool's list follows minutes later; a served model has to be unloaded first. With the cluster readable as you, delete_node_pool removes idle nodes itself."
 )
 
@@ -967,8 +967,8 @@ func (s *Service) DeleteNodePool(ctx context.Context, in DeleteNodePoolInput) (*
 	if err != nil {
 		return nil, err
 	}
-	if slice != nil && !in.Force {
-		if err := lastPoolGuard(ctx, t, release, idle); err != nil {
+	if !in.Force && removesServing(targets, slice) {
+		if err := guardServingTeardown(ctx, t, release, idle); err != nil {
 			return nil, err
 		}
 	}
@@ -1335,10 +1335,17 @@ func (s *Service) nodesGuard(ctx context.Context, dyn dynamic.Interface, c *unst
 	}
 }
 
-// lastPoolGuard refuses to delete the pool the serving slice goes with while
-// any model is served on the cluster, on whatever node its predictor runs:
-// without the slice's controller and backend it stops being served.
-func lastPoolGuard(ctx context.Context, t target, pool string, idle []*poolNode) error {
+// removesServing says whether a removal takes the cluster's model serving: its
+// slice release, or a backend registered for it.
+func removesServing(targets []objectRef, slice *unstructured.Unstructured) bool {
+	return slice != nil || slices.ContainsFunc(targets, func(t objectRef) bool { return t.gvr == compose.ConfigMapGVR })
+}
+
+// guardServingTeardown refuses to delete the pool the cluster's model serving
+// goes with while an LLMInferenceService is left on the cluster, on whatever
+// node its predictor runs: without the slice's controller and backend it
+// stops being served.
+func guardServingTeardown(ctx context.Context, t target, pool string, idle []*poolNode) error {
 	models, err := servedModelsGuard(ctx, t)
 	var refused *ErrRefused
 	if !errors.As(err, &refused) {
@@ -1408,17 +1415,14 @@ func servedModelsClause(ctx context.Context, t target, live bool) (string, []str
 	if err != nil {
 		return fmt.Sprintf("; whether models are served on %s cannot be told (%v) — check the cluster's Serving group, scale the workloads away and %s", t.Cluster, err, rerun), []string{}
 	}
-	names := make([]string, 0, len(models))
-	for _, m := range models {
-		names = append(names, m.String())
-	}
+	names := describeModels(models)
 	switch {
 	case len(models) == 0 && live:
 		return fmt.Sprintf(" and %s serves no model: nothing of the platform's serving holds them — scale what is named away and %s", t.Cluster, rerun), names
 	case len(models) == 0:
 		return fmt.Sprintf(" and %s serves no model: nothing of the platform's serving holds them — something else is scheduled there, or Karpenter has not consolidated the empty node yet — %s", t.Cluster, rerun), names
 	}
-	return fmt.Sprintf(", serving %d model(s) on %s: %s — unload them first (model-manager's unload_model, or the cluster's Serving group) and %s and the models on them", len(models), t.Cluster, joinModels(models), rerun), names
+	return fmt.Sprintf(", serving %d model(s) on %s: %s — unload them first (model-manager's unload_model, or the cluster's Serving group) and %s and the models on them", len(models), t.Cluster, strings.Join(names, ", "), rerun), names
 }
 
 // clusterFacts reads what the pool release needs: the pins from the

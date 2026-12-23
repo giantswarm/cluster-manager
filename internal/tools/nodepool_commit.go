@@ -190,7 +190,10 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 		}
 	}
 	what := fmt.Sprintf("Removes the GPU node pool `%s` from the cluster `%s/%s`", in.Name, c.GetNamespace(), c.GetName())
-	if last {
+	switch {
+	case last && out.SliceKept != "":
+		what += fmt.Sprintf(", its last pool: the GPU operator goes with it, and the serving layer stays, since HelmRelease `%s` carries another slice", out.SliceKept)
+	case last:
 		what += ", its last pool: the GPU operator and the serving layer cluster-manager composed go with it"
 	}
 	title := fmt.Sprintf("feat(%s): remove GPU node pool %s", c.GetName(), in.Name)

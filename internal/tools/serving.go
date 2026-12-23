@@ -718,10 +718,10 @@ func poolValues(hr *unstructured.Unstructured) (string, []string) {
 	return nestedString(hr, "spec", "values", "pool", "accelerator"), sizes
 }
 
-// servedModelsGuard refuses while models are served on the target, naming
-// them in the refusal and in names; plainly when the target cannot be read
-// as the caller.
-func servedModelsGuard(ctx context.Context, t target) (names []string, err error) {
+// servedModelsGuard refuses while models are served on the target, and
+// describes them, in the refusal and on their own; plainly when the target
+// cannot be read as the caller.
+func servedModelsGuard(ctx context.Context, t target) (descriptions []string, err error) {
 	if t.Reader == nil {
 		return nil, &ErrRefused{Reason: fmt.Sprintf("cannot tell whether models are served on %s (%s): make the cluster readable as you and re-run, or pass force to remove the serving slice regardless", t.Cluster, t.Reason)}
 	}
@@ -730,21 +730,20 @@ func servedModelsGuard(ctx context.Context, t target) (names []string, err error
 		return nil, &ErrRefused{Reason: fmt.Sprintf("cannot tell whether models are served on %s (%v): re-run once you may list its inference services, or pass force to remove the serving slice regardless", t.Cluster, err)}
 	}
 	if len(models) > 0 {
-		for _, m := range models {
-			names = append(names, m.String())
-		}
-		return names, &ErrRefused{Reason: fmt.Sprintf("%d model(s) are served on %s (%s): unload them first (model-manager's unload_model, or the cluster's Serving group), or pass force to remove the serving slice with them", len(models), t.Cluster, joinModels(models))}
+		descriptions = describeModels(models)
+		return descriptions, &ErrRefused{Reason: fmt.Sprintf("%d model(s) are served on %s (%s): unload them first (model-manager's unload_model, or the cluster's Serving group), or pass force to remove the serving slice with them", len(models), t.Cluster, strings.Join(descriptions, ", "))}
 	}
 	return nil, nil
 }
 
-// joinModels names served models for a message: the object and its model.
-func joinModels(models []detect.ServedModel) string {
-	names := make([]string, 0, len(models))
+// describeModels describes served models for a message: the object and its
+// model.
+func describeModels(models []detect.ServedModel) []string {
+	descriptions := make([]string, 0, len(models))
 	for _, m := range models {
-		names = append(names, m.String())
+		descriptions = append(descriptions, m.String())
 	}
-	return strings.Join(names, ", ")
+	return descriptions
 }
 
 // sliceRemovals names the slice release's objects and the backend documents

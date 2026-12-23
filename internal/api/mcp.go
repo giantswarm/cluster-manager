@@ -218,13 +218,13 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 
 	s.AddTool(mcp.NewTool(ToolDeleteNodePool,
 		tooldescmcpgo.Describe("Delete a GPU node pool create_node_pool created, idle nodes first; with the cluster's last pool, its model serving too.",
-			"Refused unless force while a node of the pool is busy, a served model waits for one, or the pool is the last and any model is served: unload the models it names first with model-manager's unload_model. "+
+			"Refused unless force while a node of the pool is busy, a served model waits for one, or model serving goes with the pool while any LLMInferenceService is left: unload what it names first, model-manager's models with unload_model. "+
 				"Does not wait for the instances to terminate: list_node_pools shows them. With a pool that is not the last, the backend registration is re-written for the pools left. "+
 				"A re-run once the pool is gone names what it left; forced, removes its NodeClaims."),
 		clusterArg(),
 		namespaceArg(),
 		mcp.WithString(argName, mcp.Required(), mcp.Description("Pool name as given to create_node_pool")),
-		mcp.WithBoolean(argForce, mcp.DefaultBool(false), mcp.Description("Delete even while the pool runs nodes: every NodeClaim of the pool is deleted, their workloads, served models included, evicted")),
+		mcp.WithBoolean(argForce, mcp.DefaultBool(false), mcp.Description("Delete without the checks of busy nodes and served models: every NodeClaim of the pool is deleted, their workloads, served models included, evicted")),
 		modeArg("apply: remove the objects as you, refused for a pool Flux applies from git; commit: open the removal pull request, the backend changed live"),
 		dryRunArg("List what would be removed; nothing is written"),
 		mcp.WithDestructiveHintAnnotation(true),
