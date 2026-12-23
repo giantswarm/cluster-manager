@@ -1382,6 +1382,16 @@ func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 	assert.Equal(t, "org-acme/wc1-agent-platform", shared.SliceKept)
 	require.Len(t, fake.PullRequests(), 1)
 	assert.Contains(t, fake.PullRequests()[0].Body, "the last one cluster-manager manages there. HelmRelease `org-acme/wc1-agent-platform` carries another slice and stays.")
+
+	slice, err = releases.Get(ctx, "wc1-agent-platform", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NoError(t, unstructured.SetNestedField(slice.Object, false, "spec", "values", "components", "kagent", "enabled"))
+	_, err = releases.Update(ctx, slice, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	labelFlux(t, l, HelmReleaseGVR, "org-acme", "wc1-gpu-a10g", "acme-clusters-wc1")
+	listing("acme-clusters-wc1", "org-acme_wc1-gpu-a10g_helm.toolkit.fluxcd.io_HelmRelease")(t, l)
+	_, err = svc.DeleteNodePool(asPerson(ctx), DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply})
+	assertRefused(t, err, "HelmRelease org-acme/wc1-gpu-a10g is in git")
 }
 
 // TestDeleteNodePoolIgnoresAnotherPoolsWaitingModel

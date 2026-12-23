@@ -967,6 +967,13 @@ func (s *Service) DeleteNodePool(ctx context.Context, in DeleteNodePoolInput) (*
 	if err != nil {
 		return nil, err
 	}
+	if in.Mode != ModeCommit {
+		if ks, err := inGit(ctx, dyn, hr); err != nil {
+			return nil, err
+		} else if ks != "" {
+			return nil, &ErrRefused{Reason: fmt.Sprintf("HelmRelease %s/%s is in git: Flux Kustomization %s applies it, so a live delete would be undone — remove the pool with mode commit, and after the merge, where the Kustomization does not prune, with mode apply", ns, release, ks)}
+		}
+	}
 	if slice != nil && !in.Force {
 		if err := guardServingTeardown(ctx, t, release, idle); err != nil {
 			return nil, err
@@ -992,11 +999,6 @@ func (s *Service) DeleteNodePool(ctx context.Context, in DeleteNodePoolInput) (*
 		}
 		logApplied(ctx, "delete_node_pool", out, start, t.warmup)
 		return out, nil
-	}
-	if ks, err := inGit(ctx, dyn, hr); err != nil {
-		return nil, err
-	} else if ks != "" {
-		return nil, &ErrRefused{Reason: fmt.Sprintf("HelmRelease %s/%s is in git: Flux Kustomization %s applies it, so a live delete would be undone — remove the pool with mode commit, and after the merge, where the Kustomization does not prune, with mode apply", ns, release, ks)}
 	}
 	plans, err := planDeletes(ctx, dyn, targets)
 	if err != nil {
