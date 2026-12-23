@@ -1,16 +1,19 @@
 // Package registry reads Helm charts from an OCI registry the way Flux's
 // source-controller does — the tag list of a repository, one chart archive
-// by exact version — with nothing but the registry's anonymous pull flow: the
-// bearer challenge the registry answers with is followed to its token
-// endpoint, the token cached per scope. It exists so a tool can read what a
-// chart *would* install (the serving presets the connectivity chart ships)
-// before any release of it is on the cluster.
+// by exact version — through the registry's pull flow: the bearer challenge
+// the registry answers with is followed to its token endpoint (over https
+// only), anonymously or with the read credential configured for the host, the
+// token cached per scope. It exists so a tool can read what a chart *would*
+// install (the serving presets the connectivity chart ships, an app's default
+// values and values schema) before any release of it is on the cluster.
 package registry
 
 import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,8 +62,23 @@ func ParseRef(chartURL string) (Ref, error) {
 	if u.Scheme != "oci" || u.Host == "" || strings.Trim(u.Path, "/") == "" {
 		return Ref{}, fmt.Errorf("chart URL %q: want oci://<registry>/<repository>", chartURL)
 	}
-	return Ref{Host: u.Host, Path: strings.Trim(u.Path, "/")}, nil
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || strings.HasSuffix(u.Path, "/") {
+		return Ref{}, fmt.Errorf("chart URL %q: want oci://<registry>/<repository>, without credentials, query, fragment, escapes or a trailing slash", chartURL)
+	}
+	p := strings.TrimPrefix(u.Path, "/")
+	if !repositoryName.MatchString(p) || len(p) > maxRepositoryName {
+		return Ref{}, fmt.Errorf("chart URL %q: %q is not a repository name (lowercase path components of letters and digits, separated by '.', '_', '__' or dashes)", chartURL, p)
+	}
+	return Ref{Host: u.Host, Path: p}, nil
 }
+
+// repositoryName is the OCI distribution spec's grammar of a repository
+// name: what a chart's path may be, so that no caller-given path reaches the
+// registry's URLs or a token scope as anything but a repository.
+var repositoryName = regexp.MustCompile(`^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$`)
+
+// maxRepositoryName bounds a repository name, as registries do.
+const maxRepositoryName = 255
 
 // String is the ref as an `oci://` URL.
 func (r Ref) String() string { return "oci://" + r.Host + "/" + r.Path }
@@ -90,17 +108,40 @@ func (c *Chart) Glob(dir string) []string {
 	return out
 }
 
-// Client reads a registry anonymously. Zero value ready with
-// http.DefaultClient; a Client is safe for concurrent use and caches every
-// chart it read (a version is immutable) and every token until its expiry.
+// Credential is a registry's read credential: the username and password its
+// token endpoint (or its Basic challenge) accepts.
+type Credential struct {
+	Username string
+	Password string
+}
+
+// Credentials looks up the read credential of a registry host; ok is false
+// for a host read anonymously.
+type Credentials func(host string) (cred Credential, ok bool, err error)
+
+// Client reads a registry, anonymously or with the host's read credential.
+// Zero value ready with http.DefaultClient; a Client is safe for concurrent
+// use and caches every chart it read by its manifest's digest (a tag can be
+// pushed again; a digest names one content) and every token until its
+// expiry.
 type Client struct {
 	// HTTP is the client every request goes through; nil is
 	// http.DefaultClient with a 30 s timeout.
 	HTTP *http.Client
+	// Credentials is asked for a host's read credential when the registry
+	// challenges a request; nil reads every registry anonymously.
+	Credentials Credentials
+
+	// CacheBytes bounds the charts kept in memory, by the size of their
+	// files; zero is defaultCacheBytes. The least recently read chart goes
+	// first.
+	CacheBytes int64
 
 	mu     sync.Mutex
 	tokens map[string]token
-	charts sync.Map // Ref@version -> *Chart
+
+	cacheMu sync.Mutex
+	cache   chartCache
 }
 
 type token struct {
@@ -161,26 +202,62 @@ func nextPage(ref Ref, link string) string {
 	return ""
 }
 
-// Chart pulls one chart by exact version and unpacks it; read once per
-// version.
+// Chart pulls one chart by exact version and unpacks it. The version's
+// manifest is read on every call; the archive it names is read once per
+// manifest digest, so a tag pushed again is read again.
 func (c *Client) Chart(ctx context.Context, ref Ref, version string) (*Chart, error) {
-	key := ref.String() + "@" + version
-	if cached, ok := c.charts.Load(key); ok {
-		return cached.(*Chart), nil
-	}
-	chart, err := c.pull(ctx, ref, version)
+	raw, err := c.manifest(ctx, ref, version)
 	if err != nil {
 		return nil, err
 	}
-	c.charts.Store(key, chart)
+	key := ref.String() + "@" + digestOf(raw)
+	c.cacheMu.Lock()
+	cached := c.cache.get(key)
+	c.cacheMu.Unlock()
+	if cached != nil {
+		return cached, nil
+	}
+	chart, err := c.pull(ctx, ref, version, raw)
+	if err != nil {
+		return nil, err
+	}
+	limit := c.CacheBytes
+	if limit <= 0 {
+		limit = defaultCacheBytes
+	}
+	c.cacheMu.Lock()
+	c.cache.put(key, chart, limit)
+	c.cacheMu.Unlock()
 	return chart, nil
 }
 
-func (c *Client) pull(ctx context.Context, ref Ref, version string) (*Chart, error) {
+// maxManifestBytes bounds one manifest.
+const maxManifestBytes = 1 << 20
+
+// manifest reads the version's OCI manifest as the registry serves it.
+func (c *Client) manifest(ctx context.Context, ref Ref, version string) ([]byte, error) {
 	resp, err := c.get(ctx, ref, fmt.Sprintf("https://%s/v2/%s/manifests/%s", ref.Host, ref.Path, url.PathEscape(version)), mediaTypeOCIManifest)
 	if err != nil {
 		return nil, fmt.Errorf("pull %s %s: %w", ref, version, err)
 	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("pull %s %s: manifest: %w", ref, version, err)
+	}
+	if len(raw) > maxManifestBytes {
+		return nil, fmt.Errorf("pull %s %s: manifest larger than %d KiB", ref, version, maxManifestBytes>>10)
+	}
+	return raw, nil
+}
+
+// digestOf is the content digest of a manifest as the registry names it.
+func digestOf(b []byte) string {
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func (c *Client) pull(ctx context.Context, ref Ref, version string, raw []byte) (*Chart, error) {
 	var manifest struct {
 		Layers []struct {
 			MediaType string `json:"mediaType"`
@@ -188,9 +265,7 @@ func (c *Client) pull(ctx context.Context, ref Ref, version string) (*Chart, err
 			Size      int64  `json:"size"`
 		} `json:"layers"`
 	}
-	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&manifest)
-	_ = resp.Body.Close()
-	if err != nil {
+	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return nil, fmt.Errorf("pull %s %s: manifest: %w", ref, version, err)
 	}
 	digest := ""
@@ -203,7 +278,7 @@ func (c *Client) pull(ctx context.Context, ref Ref, version string) (*Chart, err
 	if digest == "" {
 		return nil, fmt.Errorf("pull %s %s: the manifest carries no %s layer: not a Helm chart", ref, version, mediaTypeChartLayer)
 	}
-	resp, err = c.get(ctx, ref, fmt.Sprintf("https://%s/v2/%s/blobs/%s", ref.Host, ref.Path, digest), "")
+	resp, err := c.get(ctx, ref, fmt.Sprintf("https://%s/v2/%s/blobs/%s", ref.Host, ref.Path, digest), "")
 	if err != nil {
 		return nil, fmt.Errorf("pull %s %s: chart layer: %w", ref, version, err)
 	}
@@ -255,9 +330,11 @@ func unpack(r io.Reader) (map[string][]byte, error) {
 }
 
 // get performs one GET with the repository's pull token, following the
-// bearer challenge once when the registry answers 401.
+// registry's challenge once when it answers 401: a Bearer challenge to its
+// token endpoint, a Basic challenge with the host's read credential.
 func (c *Client) get(ctx context.Context, ref Ref, u, accept string) (*http.Response, error) {
 	scope := "repository:" + ref.Path + ":pull"
+	var basic *Credential
 	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
@@ -266,7 +343,9 @@ func (c *Client) get(ctx context.Context, ref Ref, u, accept string) (*http.Resp
 		if accept != "" {
 			req.Header.Set("Accept", accept)
 		}
-		if t := c.token(ref.Host, scope); t != "" {
+		if basic != nil {
+			req.SetBasicAuth(basic.Username, basic.Password)
+		} else if t := c.token(ref.Host, scope); t != "" {
 			req.Header.Set("Authorization", "Bearer "+t)
 		}
 		resp, err := c.http().Do(req)
@@ -279,6 +358,17 @@ func (c *Client) get(ctx context.Context, ref Ref, u, accept string) (*http.Resp
 		case resp.StatusCode == http.StatusUnauthorized && attempt == 0:
 			challenge := resp.Header.Get("Www-Authenticate")
 			_ = resp.Body.Close()
+			if isBasic(challenge) {
+				cred, ok, err := c.credential(ref.Host)
+				if err != nil {
+					return nil, err
+				}
+				if !ok {
+					return nil, fmt.Errorf("%s asks for a username and password and none is configured for it", ref.Host)
+				}
+				basic = &cred
+				continue
+			}
 			if err := c.authenticate(ctx, ref.Host, scope, challenge); err != nil {
 				return nil, err
 			}
@@ -300,21 +390,55 @@ func (c *Client) token(host, scope string) string {
 	return t.value
 }
 
+// credential is the host's read credential, if one is configured.
+func (c *Client) credential(host string) (Credential, bool, error) {
+	if c.Credentials == nil {
+		return Credential{}, false, nil
+	}
+	cred, ok, err := c.Credentials(host)
+	if err != nil {
+		return Credential{}, false, fmt.Errorf("read credential of %s: %w", host, err)
+	}
+	return cred, ok, nil
+}
+
+// isBasic says whether a challenge asks for Basic authentication.
+func isBasic(challenge string) bool {
+	scheme, _, _ := strings.Cut(strings.TrimSpace(challenge), " ")
+	return strings.EqualFold(scheme, "basic")
+}
+
 // authenticate follows a `Bearer realm=…,service=…` challenge to the
-// registry's token endpoint anonymously for the repository's pull scope.
+// registry's token endpoint for the repository's pull scope: with the host's
+// read credential when one is configured, anonymously otherwise. The realm
+// is followed over https only, so neither the credential nor the token
+// travels in the clear.
 func (c *Client) authenticate(ctx context.Context, host, scope, challenge string) error {
 	params := bearerParams(challenge)
 	realm := params["realm"]
 	if realm == "" {
 		return fmt.Errorf("%s answered 401 without a bearer challenge (%q)", host, challenge)
 	}
-	q := url.Values{"scope": {scope}}
+	ru, err := url.Parse(realm)
+	if err != nil || ru.Scheme != "https" || ru.Host == "" {
+		return fmt.Errorf("%s names a token endpoint that is not https (%q): refused", host, realm)
+	}
+	q := ru.Query()
+	q.Set("scope", scope)
 	if s := params["service"]; s != "" {
 		q.Set("service", s)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, realm+"?"+q.Encode(), nil)
+	ru.RawQuery = q.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ru.String(), nil)
 	if err != nil {
 		return err
+	}
+	cred, ok, err := c.credential(host)
+	if err != nil {
+		return err
+	}
+	if ok {
+		req.SetBasicAuth(cred.Username, cred.Password)
 	}
 	resp, err := c.http().Do(req)
 	if err != nil {

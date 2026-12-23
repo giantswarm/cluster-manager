@@ -2,7 +2,10 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,7 +17,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/giantswarm/cluster-manager/internal/compose"
@@ -75,6 +80,68 @@ func objectOf(t *testing.T, a k8stesting.Action) *unstructured.Unstructured {
 	obj, ok := withObject.GetObject().(*unstructured.Unstructured)
 	require.True(t, ok)
 	return obj
+}
+
+func TestApplySecretComparesStoredData(t *testing.T) {
+	const binaryData = "00000001"
+	for _, testCase := range []struct {
+		name        string
+		stringData  string
+		liveBinary  string
+		wantAction  string
+		wantChanges []string
+		wantUpdates int32
+	}{
+		{name: "unchanged", stringData: "value", liveBinary: binaryData, wantAction: actionUnchanged},
+		{name: "changed stringData", stringData: "new-value", liveBinary: binaryData, wantAction: actionUpdate, wantChanges: []string{"data.config"}, wantUpdates: 1},
+		{name: "changed binary data", stringData: "value", liveBinary: "0001", wantAction: actionUpdate, wantChanges: []string{"data.binary"}, wantUpdates: 1},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			desired := &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "v1",
+				"kind":       "Secret",
+				"data":       map[string]any{"config": "b3ZlcnJpZGRlbg==", "binary": binaryData},
+				"stringData": map[string]any{"config": testCase.stringData, "empty": ""},
+			}}
+			desired.SetName("credentials")
+			desired.SetNamespace("default")
+			desired.SetLabels(map[string]string{compose.LabelManagedBy: compose.ManagedBy})
+			original := desired.DeepCopy()
+			live := desired.DeepCopy()
+			live.SetResourceVersion("1")
+			live.Object["data"] = map[string]any{"config": "dmFsdWU=", "binary": testCase.liveBinary, "empty": ""}
+			delete(live.Object, "stringData")
+
+			var updates atomic.Int32
+			mux := http.NewServeMux()
+			const path = "/api/v1/namespaces/default/secrets/credentials"
+			mux.HandleFunc("GET "+path, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				assert.NoError(t, json.NewEncoder(w).Encode(live))
+			})
+			mux.HandleFunc("PUT "+path, func(w http.ResponseWriter, request *http.Request) {
+				updates.Add(1)
+				var submitted unstructured.Unstructured
+				assert.NoError(t, json.NewDecoder(request.Body).Decode(&submitted))
+				assert.Equal(t, "1", submitted.GetResourceVersion())
+				assert.Equal(t, original.Object["data"], submitted.Object["data"])
+				assert.Equal(t, original.Object["stringData"], submitted.Object["stringData"])
+				w.Header().Set("Content-Type", "application/json")
+				assert.NoError(t, json.NewEncoder(w).Encode(live))
+			})
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+			client, err := dynamic.NewForConfig(&rest.Config{Host: server.URL})
+			require.NoError(t, err)
+
+			var result WriteResult
+			require.NoError(t, applyAll(t.Context(), client, []*unstructured.Unstructured{desired}, false, &result, time.Now().Add(time.Minute)))
+			require.Len(t, result.Objects, 1)
+			require.Equal(t, testCase.wantAction, result.Objects[0].Action)
+			require.Equal(t, testCase.wantChanges, result.Objects[0].Changes)
+			require.Equal(t, testCase.wantUpdates, updates.Load())
+		})
+	}
 }
 
 // The composed objects of wc1's gpu-l4 pool in the order they land.

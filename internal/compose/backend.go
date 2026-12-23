@@ -125,7 +125,7 @@ func documentShapes(shapes []InstanceShape) []documentShape {
 // it. pools are the instance shapes of the cluster's GPU pools
 // by release name (the value of the node label giantswarm.io/machine-pool):
 // what model-manager's fit check judges a model against while a pool has no
-// node, and load_model refuses what no size hosts (model-manager 0.23.7,
+// node, and serve_model refuses what no size hosts (model-manager 0.23.7,
 // giantswarm/model-manager#97). One pool is written as
 // spec.kserve.gpuPool.instances, the pool the predictors are pinned to;
 // several as spec.kserve.gpuPools, each pool's instances under its release

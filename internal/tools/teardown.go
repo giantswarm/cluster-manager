@@ -603,7 +603,7 @@ func healStrandedConfigs(ctx context.Context, t target, dryRun bool, out *WriteR
 	for i := range stranded {
 		act := ObjectAction{APIVersion: stranded[i].GetAPIVersion(), Kind: stranded[i].GetKind(), Name: stranded[i].GetName(), Namespace: stranded[i].GetNamespace(), Action: actionDelete}
 		if dryRun {
-			act.Action = "would-delete"
+			act.Action = actionWouldDelete
 		}
 		out.Objects = append(out.Objects, act)
 	}
