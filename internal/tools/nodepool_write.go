@@ -967,7 +967,7 @@ func (s *Service) DeleteNodePool(ctx context.Context, in DeleteNodePoolInput) (*
 	if err != nil {
 		return nil, err
 	}
-	if !in.Force && removesServing(targets, slice) {
+	if slice != nil && !in.Force {
 		if err := guardServingTeardown(ctx, t, release, idle); err != nil {
 			return nil, err
 		}
@@ -987,7 +987,7 @@ func (s *Service) DeleteNodePool(ctx context.Context, in DeleteNodePoolInput) (*
 				return nil, err
 			}
 		}
-		if err := s.commitDelete(ctx, dyn, c, in, targets, backend, last, out, start, t.warmup); err != nil {
+		if err := s.commitDelete(ctx, dyn, c, in, targets, backend, slice != nil, out, start, t.warmup); err != nil {
 			return nil, err
 		}
 		logApplied(ctx, "delete_node_pool", out, start, t.warmup)
@@ -1333,12 +1333,6 @@ func (s *Service) nodesGuard(ctx context.Context, dyn dynamic.Interface, c *unst
 		Reason:  reason,
 		Refused: &Refused{Nodes: nodeNames(busy), Idle: nodeNames(idle), Models: models, Hint: refusedHint, ReadFrom: readFromCluster},
 	}
-}
-
-// removesServing says whether a removal takes the cluster's model serving: its
-// slice release, or a backend registered for it.
-func removesServing(targets []objectRef, slice *unstructured.Unstructured) bool {
-	return slice != nil || slices.ContainsFunc(targets, func(t objectRef) bool { return t.gvr == compose.ConfigMapGVR })
 }
 
 // guardServingTeardown refuses to delete the pool the cluster's model serving

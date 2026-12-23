@@ -1309,8 +1309,9 @@ func TestDeleteNodePoolRefusesWhileAPredictorWaitsForANode(t *testing.T) {
 // (giantswarm/cluster-manager#450): the predictor runs on a node outside the
 // pool, so the pool is idle and no model waits, but the serving slice goes
 // with the cluster's last pool and takes the model down. Refused in both
-// modes and in a dry run; force removes it, and with a second pool the slice
-// stays and nothing holds the delete.
+// modes and in a dry run; force removes it, and where the slice stays, for a
+// second pool or because its release carries another slice, nothing holds the
+// delete.
 func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 	ctx := t.Context()
 	const model = "LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct)"
@@ -1363,9 +1364,16 @@ func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 
 	releases := l.installation.Resource(HelmReleaseGVR).Namespace("org-acme")
 	require.NoError(t, releases.Delete(ctx, "wc1-gpu-l40s", metav1.DeleteOptions{}))
-	require.NoError(t, releases.Delete(ctx, "wc1-agent-platform", metav1.DeleteOptions{}))
-	_, err = svc.DeleteNodePool(ctx, DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeApply, DryRun: true})
-	assertRefused(t, err, "is the last one on wc1 and model serving goes with it")
+	slice, err := releases.Get(ctx, "wc1-agent-platform", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NoError(t, unstructured.SetNestedField(slice.Object, true, "spec", "values", "components", "kagent", "enabled"))
+	_, err = releases.Update(ctx, slice, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	shared, err := svc.DeleteNodePool(asPerson(ctx), DeleteNodePoolInput{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeCommit})
+	require.NoError(t, err, "a release that carries another slice stays, and the model with it")
+	assert.Equal(t, "org-acme/wc1-agent-platform", shared.SliceKept)
+	require.Len(t, fake.PullRequests(), 1)
+	assert.Contains(t, fake.PullRequests()[0].Body, "the serving layer stays, since HelmRelease `org-acme/wc1-agent-platform` carries another slice")
 }
 
 // TestDeleteNodePoolIgnoresAnotherPoolsWaitingModel

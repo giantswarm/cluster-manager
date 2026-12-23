@@ -445,7 +445,7 @@ Refused unless force while a node of the pool is busy, a served model waits for 
     },
     "force": {
       "default": false,
-      "description": "Delete without the checks of busy nodes and served models: every NodeClaim of the pool is deleted, their workloads, served models included, evicted",
+      "description": "Skip the checks of busy nodes and served models; mode apply then deletes the pool's NodeClaims, their workloads evicted",
       "type": "boolean"
     },
     "mode": {

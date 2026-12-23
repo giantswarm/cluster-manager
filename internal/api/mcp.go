@@ -224,7 +224,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 		clusterArg(),
 		namespaceArg(),
 		mcp.WithString(argName, mcp.Required(), mcp.Description("Pool name as given to create_node_pool")),
-		mcp.WithBoolean(argForce, mcp.DefaultBool(false), mcp.Description("Delete without the checks of busy nodes and served models: every NodeClaim of the pool is deleted, their workloads, served models included, evicted")),
+		mcp.WithBoolean(argForce, mcp.DefaultBool(false), mcp.Description("Skip the checks of busy nodes and served models; mode apply then deletes the pool's NodeClaims, their workloads evicted")),
 		modeArg("apply: remove the objects as you, refused for a pool Flux applies from git; commit: open the removal pull request, the backend changed live"),
 		dryRunArg("List what would be removed; nothing is written"),
 		mcp.WithDestructiveHintAnnotation(true),
