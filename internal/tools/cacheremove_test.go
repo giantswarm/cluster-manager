@@ -144,6 +144,16 @@ func TestRemoveModelCacheRefusedWhileMounted(t *testing.T) {
 	assert.True(t, after.Serving.Readiness.Cache.Enabled)
 }
 
+// TestHeldRefusalOfAPodWithoutAModel: a claim only a pod that serves no model
+// mounts is freed by that pod, not by stopping a model.
+func TestHeldRefusalOfAPodWithoutAModel(t *testing.T) {
+	err := heldRefusal("gazelle", []claimHold{{pods: []string{"model-serving/debug"}}})
+	require.ErrorContains(t, err, "is mounted by pod model-serving/debug:")
+	refused := refusedBlock(t, err)
+	assert.Empty(t, refused.Models)
+	assert.Equal(t, "Wait for the pods mounting the claim to finish, or remove them, and re-run: a claim a pod mounts is not deleted until the pod is gone.", refused.Hint)
+}
+
 // TestRemoveModelCacheDuringSliceTeardown (giantswarm/cluster-manager#143):
 // right after delete_node_pool removed the last pool, the slice release is
 // deleted and waiting on its uninstall, or stands without the OCIRepository
