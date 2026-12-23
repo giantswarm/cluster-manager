@@ -306,7 +306,7 @@ func TestDeleteNodePool(t *testing.T) {
 		Nodes:    []string{"wc1-gpu-a10g-node-1"},
 		Idle:     []string{"wc1-gpu-a10g-node-2"},
 		Models:   []string{"LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct)"},
-		Hint:     "Stop serving the model(s), in the cluster's Serving group or with model-manager's stop_serving_model, and re-run: delete_node_pool removes the pool's idle nodes itself and completes the teardown in one call.",
+		Hint:     "Free the pool and re-run, served models in the cluster's Serving group or with model-manager's stop_serving_model: delete_node_pool removes the pool's idle nodes itself and completes the teardown in one call.",
 		ReadFrom: readFromCluster,
 	}, refusedBlock(t, err), "the structured refusal beside the text (giantswarm/cluster-manager#41): the DaemonSet's, the finished and the preemptible pod hold nothing")
 
@@ -1273,7 +1273,7 @@ func TestDeleteNodePoolRefusesWhileAPredictorWaitsForANode(t *testing.T) {
 	svc := lab.service(Config{Installation: "gazelle"})
 
 	_, err := svc.DeleteNodePool(ctx, del)
-	assertRefused(t, err, "node pool wc1-gpu-a10g runs no busy node on wc1, but 1 served model(s) wait for a node of the pool: LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct): pod model-serving/llama-3-8b-kserve-6649fb66c8-xnkd2 Pending on no node — removing the pool strands them (with the cluster's last pool the serving slice, its controller and the backend go too; force removes the platform's served models with them, finalizer and all) — stop serving them first (model-manager's stop_serving_model) and re-run, or pass force to delete the pool regardless; 2 idle node(s) (wc1-gpu-a10g-node-1, wc1-gpu-a10g-node-2) go with the pool once those are removed")
+	assertRefused(t, err, "node pool wc1-gpu-a10g runs no busy node on wc1, but 1 served model(s) wait for a node of the pool: LLMInferenceService model-serving/llama-3-8b (meta-llama/Llama-3.1-8B-Instruct): pod model-serving/llama-3-8b-kserve-6649fb66c8-xnkd2 Pending on no node — removing the pool strands them (with the cluster's last pool the serving slice, its controller and the backend go too; force removes the platform's served models with them, finalizer and all) — stop serving them first (model-manager's stop_serving_model) and re-run, or pass force to delete the pool regardless; 2 idle node(s) (wc1-gpu-a10g-node-1, wc1-gpu-a10g-node-2) go with the pool once the waiting models are gone")
 	assert.Equal(t, &Refused{
 		Nodes:       []string{},
 		Idle:        []string{"wc1-gpu-a10g-node-1", "wc1-gpu-a10g-node-2"},

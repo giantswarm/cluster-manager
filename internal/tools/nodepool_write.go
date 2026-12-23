@@ -107,9 +107,9 @@ const (
 	readFromMachinePool = "machinePool"
 )
 
-// The hints of a refusal: what to expect after the models stop serving.
+// The hints of a refusal: what frees the pool, and what to expect then.
 const (
-	refusedHint            = "Stop serving the model(s), in the cluster's Serving group or with model-manager's stop_serving_model, and re-run: delete_node_pool removes the pool's idle nodes itself and completes the teardown in one call."
+	refusedHint            = "Free the pool and re-run, served models in the cluster's Serving group or with model-manager's stop_serving_model: delete_node_pool removes the pool's idle nodes itself and completes the teardown in one call."
 	refusedHintMachinePool = "Karpenter removes an empty node about 10 minutes after its last pod and the MachinePool's list follows minutes later; stop serving the model first. With the cluster readable as you, delete_node_pool removes idle nodes itself."
 )
 

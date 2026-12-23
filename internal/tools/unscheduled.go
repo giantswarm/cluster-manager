@@ -222,7 +222,7 @@ func (s *Service) waitingGuard(ctx context.Context, t target, pool string, last 
 	}
 	reason := fmt.Sprintf("node pool %s runs no busy node on %s, but %d served model(s) wait for a node of the pool: %s — removing the pool strands them (with the cluster's last pool the serving slice, its controller and the backend go too; force removes the platform's served models with them, finalizer and all) — %s", pool, t.Cluster, len(waiting), strings.Join(details, "; "), rerun)
 	if len(idle) > 0 {
-		reason += fmt.Sprintf("; %d idle node(s) (%s) go with the pool once those are removed", len(idle), strings.Join(nodeNames(idle), ", "))
+		reason += fmt.Sprintf("; %d idle node(s) (%s) go with the pool once the waiting models are gone", len(idle), strings.Join(nodeNames(idle), ", "))
 	}
 	all := make([]string, 0, len(models))
 	for _, m := range models {
