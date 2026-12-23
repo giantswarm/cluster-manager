@@ -7,7 +7,7 @@ A section is headed with the version that ships it (`## 0.40.0 — <title>`).
 A pull request that adds notes heads them `## Next — <title>`; the release
 renames each `Next` to its version.
 
-## Next — model-manager 2.1.0 or later
+## Next — `stop_serving_model` in refusals
 
 A refused `delete_node_pool`, `disable_model_serving` or `remove_model_cache`
 names model-manager's `stop_serving_model`, which model-manager has since

@@ -693,8 +693,8 @@ func isLLMISVCRelease(hr *unstructured.Unstructured) bool {
 	return hr.GetName() == LLMISVCChart || hr.GetLabels()[compose.LabelChartName] == LLMISVCChart || chart == LLMISVCChart || ref == LLMISVCChart
 }
 
-// ServedModel is one model on a target: its serving object, Pending and
-// Terminating ones too, and the ID of the model it serves.
+// ServedModel is an LLMInferenceService on a target, whatever its readiness,
+// and the ID of its model.
 type ServedModel struct {
 	Kind      string
 	Namespace string
