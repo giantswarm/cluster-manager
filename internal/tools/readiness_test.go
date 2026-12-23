@@ -147,8 +147,8 @@ func TestListClustersModelsGateway(t *testing.T) {
 // Serving is not ready before the llmisvc admission webhook serves
 // (giantswarm/cluster-manager#166): the controller's release reads Ready and
 // its Deployment counts an available replica while the webhook Service has no
-// ready endpoint or the CA bundle is not injected, and a model served in that
-// window fails admission with "failed calling webhook". The webhook is named
+// ready endpoint or the CA bundle is not injected, and creating an
+// LLMInferenceService in that window fails with "failed calling webhook". The webhook is named
 // in the evidence until its Service has a ready endpoint and every
 // configuration carries its bundle.
 func TestListClustersLLMISVCWebhook(t *testing.T) {

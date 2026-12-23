@@ -109,8 +109,8 @@ const (
 
 // The hints of a refusal: what frees the pool, and what to expect then.
 const (
-	refusedHint            = "Free the pool and re-run. Stop serving a model in the cluster's Serving group or with model-manager's stop_serving_model; delete_node_pool removes the pool's idle nodes itself and completes the teardown in one call."
-	refusedHintMachinePool = "Karpenter removes an empty node about 10 minutes after its last pod and the MachinePool's list follows minutes later; stop serving the model first. With the cluster readable as you, delete_node_pool removes idle nodes itself."
+	refusedHint            = "Free the pool and re-run: delete_node_pool removes its idle nodes itself and completes the teardown in one call."
+	refusedHintMachinePool = "Karpenter removes an empty node about 10 minutes after its last pod and the MachinePool's list follows minutes later. With the cluster readable as you, delete_node_pool removes idle nodes itself."
 )
 
 func (e *ErrRefused) Error() string { return e.Reason }
