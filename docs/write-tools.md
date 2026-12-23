@@ -21,18 +21,17 @@ answer, the connection a call after a start opens cold), or the request's own de
 earlier. The answer then comes back with `partial: true`, the objects not reached as `pending` and
 `nextStep` naming the re-run, which writes them first.
 
-The deletes take the same budget. In mode apply `delete_node_pool`'s last pool and
+The deletes take the same budget. In mode apply `delete_node_pool` on the last pool and
 `disable_model_serving` remove the serving slice in order, once no `LLMInferenceService` is left on
-the cluster or with `force`. A slice release that carries another slice stays.
-`disable_model_serving` keeps the operator and the pools:
+the cluster, or with `force`. `delete_node_pool` keeps a slice release that carries another slice:
 
 1. the llm-d controller's child release;
 2. its well-known `LLMInferenceServiceConfig`s once no controller runs on the cluster (its webhook
    denies every delete of them while it does, and nothing clears their finalizer once it is gone,
    so cluster-manager removes them, finalizer and all);
 3. the configs' child release (a child whose uninstall failed before is asked to retry now);
-4. the operator, the backend registration, the slice release;
-5. the pool's own objects last, its HelmRelease the very last, so the re-run finds the pool and
+4. the backend registration and the slice release, with `delete_node_pool` the operator too;
+5. with `delete_node_pool`, the pool's own objects last, its HelmRelease the very last, so the re-run finds the pool and
    continues where the teardown stands.
 
 Every phase is timed in the log at debug (`--verbose`).
