@@ -36,7 +36,7 @@ the cluster, or with `force`. `delete_node_pool` keeps a slice release that carr
 
 Where a call in mode apply with `force` removes the slice, the live `LLMInferenceService`s in the serving namespace labelled
 `app.kubernetes.io/managed-by: model-manager` go too, finalizer and all, once the controller is gone
-and where the cluster is readable. A manifest in Git stays, so Flux may create the object again. Every
-other `LLMInferenceService` is left, without a controller.
+and where the cluster is readable. A manifest in Git stays, so Flux may create the object again. cluster-manager
+deletes no other `LLMInferenceService`.
 
 Every phase is timed in the log at debug (`--verbose`).

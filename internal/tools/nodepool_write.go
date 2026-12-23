@@ -969,19 +969,19 @@ func (s *Service) DeleteNodePool(ctx context.Context, in DeleteNodePoolInput) (*
 	if err != nil {
 		return nil, err
 	}
-	if in.Mode != ModeCommit {
-		if ks, err := inGit(ctx, dyn, hr); err != nil {
-			return nil, err
-		} else if ks != "" {
-			return nil, &ErrRefused{Reason: fmt.Sprintf("HelmRelease %s/%s is in git: Flux Kustomization %s applies it, so a live delete would be undone — remove the pool with mode commit, and after the merge, where the Kustomization does not prune, with mode apply", ns, release, ks)}
-		}
-	}
 	// Without helm-controller's finalizer the delete removes the HelmRelease
 	// at once and nothing uninstalls the chart: the MachinePool, the Karpenter
 	// NodePool and the release record stay, and the NodePool can still launch
 	// a GPU node (giantswarm/cluster-manager#107).
 	if hr.GetDeletionTimestamp() == nil && !slices.Contains(hr.GetFinalizers(), fluxFinalizer) {
 		return nil, &ErrRefused{Reason: fmt.Sprintf("HelmRelease %s/%s carries no %s: helm-controller has not reconciled it since its last write, and deleting it now removes it without uninstalling the pool — its MachinePool and Karpenter NodePool would stay and could still launch a GPU node; re-run once helm-controller has reconciled it (within its interval, or at once with `flux reconcile helmrelease -n %s %s`)", ns, release, fluxFinalizer, ns, release)}
+	}
+	if in.Mode != ModeCommit {
+		if ks, err := inGit(ctx, dyn, hr); err != nil {
+			return nil, err
+		} else if ks != "" {
+			return nil, &ErrRefused{Reason: fmt.Sprintf("HelmRelease %s/%s is in git: Flux Kustomization %s applies it, so a live delete would be undone — remove the pool with mode commit, and after the merge, where the Kustomization does not prune, with mode apply", ns, release, ks)}
+		}
 	}
 	if slice != nil && !in.Force {
 		if err := guardServingTeardown(ctx, t, release, idle); err != nil {
