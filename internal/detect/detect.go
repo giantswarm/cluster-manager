@@ -694,7 +694,7 @@ func isLLMISVCRelease(hr *unstructured.Unstructured) bool {
 }
 
 // ServedModel is an LLMInferenceService on a target, whatever its readiness,
-// and the ID of its model.
+// and the ID of its model, when it names one.
 type ServedModel struct {
 	Kind      string
 	Namespace string
