@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -205,7 +206,7 @@ func (s *Service) commitDelete(ctx context.Context, dyn dynamic.Interface, c *un
 		res.LiveSteps = append(res.LiveSteps, fmt.Sprintf("Flux prunes Kustomization %s: the merge removes the releases from the installation as Flux deletes them, without delete_node_pool's ordered teardown of the serving layer", pc.loc.kustomization))
 	} else {
 		teardown := ""
-		if out.LastPool && out.SliceKept == "" {
+		if slices.Contains(targets, objectRef{HelmReleaseGVR, c.GetNamespace(), compose.SliceReleaseName(c.GetName())}) {
 			teardown = ", which tears the serving layer down in order and refuses while models are served unless force"
 		}
 		res.LiveSteps = append(res.LiveSteps, fmt.Sprintf("Flux does not prune Kustomization %s (spec.prune false): after the merge the releases stay on the installation — remove them with delete_node_pool {cluster: %s, name: %s, mode: apply}%s", pc.loc.kustomization, c.GetName(), in.Name, teardown))

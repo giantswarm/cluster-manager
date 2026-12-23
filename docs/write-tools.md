@@ -34,7 +34,7 @@ the cluster, or with `force`. `delete_node_pool` keeps a slice release that carr
 5. with `delete_node_pool`, the pool's own objects last, its HelmRelease the very last, so the re-run finds the pool and
    continues where the teardown stands.
 
-In mode apply with `force`, the live `LLMInferenceService`s in the serving namespace labelled
+Where a call in mode apply with `force` removes the slice, the live `LLMInferenceService`s in the serving namespace labelled
 `app.kubernetes.io/managed-by: model-manager` go too, finalizer and all, once the controller is gone
 and where the cluster is readable. A manifest in Git stays, so Flux may create the object again. Every
 other `LLMInferenceService` is left, without a controller.
