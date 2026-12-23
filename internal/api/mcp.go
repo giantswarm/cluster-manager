@@ -265,7 +265,7 @@ func NewMCPServer(svc *tools.Service, version string) *mcpserver.MCPServer {
 	s.AddTool(mcp.NewTool(ToolRemoveModelCache,
 		tooldescmcpgo.Describe("Remove a cluster's model cache: its hf-cache* storage claims, billed every month they exist, even with no pool left.",
 			"Where cluster-manager's serving slice mounts the cache, it is switched to serve without it first; every predictor then downloads its weights at each start. "+
-				"Refused while a pod mounts a claim to be removed (the refusal names the models to stop serving with model-manager's stop_serving_model), when the cluster cannot be read as you, and where someone else provides serving."),
+				"Refused while a pod mounts a claim to be removed (the refusal names the pods, and any served model to stop with model-manager's stop_serving_model), when the cluster cannot be read as you, and where someone else provides serving."),
 		clusterArg(),
 		namespaceArg(),
 		mcp.WithString(argClaim, mcp.Description("One model cache claim to remove, by name (hf-cache, hf-cache-eu-central-1a); default every hf-cache* claim of the serving namespace")),
