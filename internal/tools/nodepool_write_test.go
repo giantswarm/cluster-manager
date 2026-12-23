@@ -1326,6 +1326,14 @@ func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 	_, err = pods.Update(ctx, pod, metav1.UpdateOptions{})
 	require.NoError(t, err)
 
+	const byHand = "LLMInferenceService elsewhere/by-hand (acme/by-hand)"
+	_, err = l.targets[wc1APIServer].Resource(detect.LLMISVCGVR).Namespace("elsewhere").Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": detect.LLMISVCGVR.GroupVersion().String(), "kind": detect.KindLLMISVC,
+		"metadata": map[string]any{"name": "by-hand", "namespace": "elsewhere"},
+		"spec":     map[string]any{"model": map[string]any{"name": "acme/by-hand"}},
+	}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
 	backends := backendDocuments(t, l)
 	require.NotEmpty(t, backends)
 	for _, in := range []DeleteNodePoolInput{
@@ -1334,11 +1342,11 @@ func TestDeleteLastPoolRefusesWhenPredictorRunsOutsidePool(t *testing.T) {
 		{Cluster: "wc1", Name: "gpu-a10g", Mode: ModeCommit},
 	} {
 		_, err = svc.DeleteNodePool(asPerson(ctx), in)
-		assertRefused(t, err, "node pool wc1-gpu-a10g is the last one on wc1 and model serving goes with it: 1 model(s) are served on wc1 ("+model+")")
+		assertRefused(t, err, "deleting node pool wc1-gpu-a10g also removes the model serving of wc1: 2 model(s) are served on wc1 ("+byHand+", "+model+")")
 		assert.Equal(t, &Refused{
 			Nodes:    []string{},
 			Idle:     []string{"wc1-gpu-a10g-node-1", "wc1-gpu-a10g-node-2"},
-			Models:   []string{model},
+			Models:   []string{byHand, model},
 			Hint:     refusedHint,
 			ReadFrom: readFromCluster,
 		}, refusedBlock(t, err))

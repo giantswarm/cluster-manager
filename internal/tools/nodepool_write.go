@@ -1345,7 +1345,7 @@ func guardServingTeardown(ctx context.Context, t target, release string, idle []
 	if !errors.As(err, &refused) {
 		return err
 	}
-	refused.Reason = fmt.Sprintf("node pool %s is the last one on %s and model serving goes with it: %s", release, t.Cluster, refused.Reason)
+	refused.Reason = fmt.Sprintf("deleting node pool %s also removes the model serving of %s: %s", release, t.Cluster, refused.Reason)
 	if len(models) > 0 {
 		refused.Refused = &Refused{Nodes: []string{}, Idle: nodeNames(idle), Models: models, Hint: refusedHint, ReadFrom: readFromCluster}
 	}
