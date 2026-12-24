@@ -11,7 +11,7 @@ require (
 	github.com/giantswarm/mcp-oauth v1.44.0
 	github.com/giantswarm/mcp-toolkit v0.30.0
 	github.com/giantswarm/mcp-toolkit/k8s v0.9.0
-	github.com/giantswarm/mcp-toolkit/telemetry v0.3.0
+	github.com/giantswarm/mcp-toolkit/telemetry v0.3.1
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/mark3labs/mcp-go v1.10.0
 	github.com/mark3labs/mcp-go/otel v0.54.0
