@@ -109,3 +109,26 @@ func TestToolCallIsTracedAndJoinsTheCallersTrace(t *testing.T) {
 	require.Equal(t, "tools/call", attrs["mcp.method"])
 	require.Equal(t, call.SpanContext().SpanID(), byName["tool.echo"].Parent().SpanID())
 }
+
+func TestSignInCallbackSpanHidesTheCodeAndState(t *testing.T) {
+	exporter := recordSpans(t)
+
+	srv, err := New(Config{Addr: "127.0.0.1:0"}, nil, nil)
+	require.NoError(t, err)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/oauth/callback?code=one-time-code&state=sealed-state&iss=dex")
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	spans := exporter.GetSpans()
+	require.Len(t, spans, 1)
+	query := ""
+	for _, kv := range spans[0].Attributes {
+		if kv.Key == "url.query" {
+			query = kv.Value.AsString()
+		}
+	}
+	require.Equal(t, "code=REDACTED&state=REDACTED&iss=dex", query)
+}

@@ -12,8 +12,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/giantswarm/mcp-toolkit/telemetry/tracing"
 	mcpserver "github.com/mark3labs/mcp-go/server"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // Config configures the listener.
@@ -73,7 +73,7 @@ func New(cfg Config, mcpSrv *mcpserver.MCPServer, log *slog.Logger) (*Server, er
 
 	s.http = &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           otelhttp.NewHandler(mux, "cluster-manager", otelhttp.WithFilter(traced)),
+		Handler:           tracing.HTTPHandler(mux, "cluster-manager"),
 		ReadHeaderTimeout: 10 * time.Second,
 		// No WriteTimeout: MCP streams outlive any fixed value.
 		IdleTimeout: 120 * time.Second,
@@ -81,14 +81,8 @@ func New(cfg Config, mcpSrv *mcpserver.MCPServer, log *slog.Logger) (*Server, er
 	return s, nil
 }
 
-// traced leaves the probes out of the traces: the kubelet calls them every
-// few seconds and they carry no caller.
 // maxMCPBodyBytes bounds an MCP request body.
 const maxMCPBodyBytes = 1 << 20
-
-func traced(r *http.Request) bool {
-	return r.URL.Path != "/healthz" && r.URL.Path != "/readyz"
-}
 
 // guard requires an authenticated caller when OAuth is on.
 func (s *Server) guard(next http.Handler) http.Handler {
