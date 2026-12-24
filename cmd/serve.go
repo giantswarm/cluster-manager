@@ -17,6 +17,7 @@ import (
 	"github.com/giantswarm/gitops-commit/forge/github"
 	"github.com/giantswarm/mcp-oauth/oauthconfig"
 	oauthserver "github.com/giantswarm/mcp-oauth/server"
+	"github.com/giantswarm/mcp-toolkit/httpx"
 	"github.com/giantswarm/mcp-toolkit/telemetry/metrics"
 	"github.com/giantswarm/mcp-toolkit/telemetry/tracing"
 	"github.com/spf13/cobra"
@@ -246,7 +247,7 @@ func runServe(ctx context.Context, o *serveOptions) error {
 	}
 	svc := tools.New(clientsFor, targetsFor, toolsCfg, opts...)
 
-	cfg := server.Config{Addr: o.listen, MCPEnabled: o.mcpEnabled, MCPPath: o.mcpPath}
+	cfg := server.Config{Addr: o.listen, MCPEnabled: o.mcpEnabled, MCPPath: o.mcpPath, Origins: httpx.OriginPolicyFromEnv()}
 	if o.oauthEnabled {
 		cfg.OAuth = &server.OAuthConfig{Settings: oauthSettings, DownstreamOAuth: o.downstreamOAuth}
 	}
